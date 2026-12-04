@@ -55,10 +55,13 @@ Cell order by `GridKind`:
 * `Streams`: target, circuit ID, downloaded, uploaded.
 * `StreamInfo`: source, destination, protocol, downloaded, uploaded.
 
-`i18n_shim::tr(id: &str, ru_default: &str) -> String` currently returns its default.
-Existing translations retain their Delphi IDs, including comma-delimited headers.
-New shell-only notices use `gui.*`. Swap the shim implementation for core i18n
-when it is available.
+`i18n_shim::tr(id: &str, en_default: &str) -> String` translates through the
+current `tcp_core::i18n` language. Strings the Delphi program has keep their Delphi
+IDs (including comma-delimited headers); prefer an existing ID over a new one.
+Port-only strings use `gui.*` IDs, with en/ru/de/es/zh texts in
+`assets/gui-strings.toml`. A test fails when a `gui.*` ID used in the code lacks a
+language or its English text differs from the code default, so add the table entry
+together with the code.
 
 ## Widgets
 

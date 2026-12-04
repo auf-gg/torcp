@@ -165,13 +165,13 @@ OVERRIDES = {
     "cbxExitChainHost": "gui.host",
     "udExitChainPort": "153",
     "cbxBridgesList": "gui.bridges.list",
-    "cbxExitPolicyType": "gui.exit_policy",
+    "cbxExitPolicyType": "170",
     "udAutoSelEntryCount": "gui.entry",
     "udAutoSelMiddleCount": "gui.middle",
     "udAutoSelExitCount": "gui.exit",
     "udAutoSelFallbackDirCount": "gui.fallback_dirs",
     "sbAutoSelUniqueByNodeType": "gui.unique_by_type",
-    "sbBridgesFileReadOnly": "gui.read_only",
+    "sbBridgesFileReadOnly": "696",
 }
 
 TABS_ORDER = ["General", "Network", "Filter", "Server", "HiddenServices", "Lists", "Other"]

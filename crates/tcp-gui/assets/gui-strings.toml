@@ -1,0 +1,873 @@
+# Port-only GUI strings: `tr("gui.<id>", "<en>")`. The Delphi language files in
+# assets/i18n do not have them. Every entry needs en, ru, de, es and zh, and `en`
+# must equal the default written in the code; `cargo test -p tcp-gui` checks both.
+# Terms follow the Delphi translations (de: Brücke, Kette, Relais; es: puente,
+# circuito, relay; zh: 网桥, 链, 中继).
+
+["accent.0"]
+en = "Blue"
+ru = "Синий"
+de = "Blau"
+es = "Azul"
+zh = "蓝色"
+
+["accent.1"]
+en = "Violet"
+ru = "Фиолетовый"
+de = "Violett"
+es = "Violeta"
+zh = "紫色"
+
+["accent.2"]
+en = "Green"
+ru = "Зелёный"
+de = "Grün"
+es = "Verde"
+zh = "绿色"
+
+["add"]
+en = "Add"
+ru = "Добавить"
+de = "Hinzufügen"
+es = "Añadir"
+zh = "添加"
+
+["alive"]
+en = "Alive"
+ru = "Живые"
+de = "Erreichbar"
+es = "Vivos"
+zh = "存活"
+
+["all_countries"]
+en = "All countries"
+ru = "Все страны"
+de = "Alle Länder"
+es = "Todos los países"
+zh = "所有国家"
+
+["all_lists"]
+en = "Any list"
+ru = "Любой список"
+de = "Beliebige Liste"
+es = "Cualquier lista"
+zh = "任意列表"
+
+["autosel"]
+en = "Auto-select nodes"
+ru = "Автоподбор узлов"
+de = "Knoten automatisch auswählen"
+es = "Seleccionar nodos automáticamente"
+zh = "自动选择节点"
+
+["autosel.done"]
+en = "Auto-selected entry / middle / exit nodes"
+ru = "Подобрано входных / промежуточных / выходных"
+de = "Automatisch ausgewählte Entry- / Middle- / Exit-Knoten"
+es = "Nodos de entrada / intermedios / salida seleccionados"
+zh = "已自动选择的入口 / 中间 / 出口节点"
+
+["autosel.no_relays"]
+en = "The relay list is empty"
+ru = "Список узлов пуст"
+de = "Die Relaisliste ist leer"
+es = "La lista de relays está vacía"
+zh = "中继列表为空"
+
+["bridge.dead"]
+en = "Bridge excluded after failed directory fetches"
+ru = "Мост исключён после неудачных загрузок каталога"
+de = "Brücke nach fehlgeschlagenen Verzeichnisabrufen ausgeschlossen"
+es = "Puente excluido tras descargas de directorio fallidas"
+zh = "目录获取多次失败，已排除该网桥"
+
+["bridges.list"]
+en = "Builtin bridges"
+ru = "Встроенные мосты"
+de = "Integrierte Brücken"
+es = "Puentes integrados"
+zh = "内置网桥"
+
+["circ.always_exit"]
+en = "Always show the exit circuit"
+ru = "Всегда показывать выходную цепочку"
+de = "Exit-Kette immer anzeigen"
+es = "Mostrar siempre el circuito de salida"
+zh = "始终显示出口链"
+
+["circ.filter"]
+en = "Circuit filter"
+ru = "Фильтр цепочек"
+de = "Kettenfilter"
+es = "Filtro de circuitos"
+zh = "链过滤器"
+
+["circ.hide_empty"]
+en = "Hide circuits without streams"
+ru = "Скрывать цепочки без соединений"
+de = "Ketten ohne Verbindungen ausblenden"
+es = "Ocultar circuitos sin conexiones"
+zh = "隐藏没有连接的链"
+
+["close_exit_circuits"]
+en = "Close all exit circuits"
+ru = "Закрыть все выходные цепочки"
+de = "Alle Exit-Ketten schließen"
+es = "Cerrar todos los circuitos de salida"
+zh = "关闭所有出口链"
+
+["close_streams"]
+en = "Close streams"
+ru = "Закрыть соединения"
+de = "Verbindungen schließen"
+es = "Cerrar conexiones"
+zh = "关闭连接"
+
+["col.id"]
+en = "ID"
+ru = "ID"
+de = "ID"
+es = "ID"
+zh = "ID"
+
+["col.purpose"]
+en = "Purpose"
+ru = "Назначение"
+de = "Zweck"
+es = "Propósito"
+zh = "用途"
+
+["copy_fingerprint"]
+en = "Copy fingerprint"
+ru = "Копировать отпечаток"
+de = "Fingerabdruck kopieren"
+es = "Copiar huella digital"
+zh = "复制指纹"
+
+["dark"]
+en = "Dark theme"
+ru = "Тёмная тема"
+de = "Dunkles Design"
+es = "Tema oscuro"
+zh = "深色主题"
+
+["demo.banner"]
+en = "DEMO · Synthetic data only. No Tor process or network connection is active."
+ru = "ДЕМО · Только синтетические данные. Tor не запущен, сеть не используется."
+de = "DEMO · Nur synthetische Daten. Kein Tor-Prozess und keine Netzwerkverbindung aktiv."
+es = "DEMO · Solo datos sintéticos. No hay ningún proceso de Tor ni conexión de red activos."
+zh = "演示 · 仅为模拟数据。没有运行 Tor 进程，也没有网络连接。"
+
+["entry"]
+en = "Entry"
+ru = "Входные"
+de = "Entry"
+es = "Entrada"
+zh = "入口"
+
+["err.control"]
+en = "Control port connection failed"
+ru = "Не удалось подключиться к управляющему порту"
+de = "Verbindung zum Steuerport fehlgeschlagen"
+es = "No se pudo conectar al puerto de control"
+zh = "连接控制端口失败"
+
+["err.control_lost"]
+en = "Control connection lost"
+ru = "Соединение с управляющим портом потеряно"
+de = "Steuerverbindung verloren"
+es = "Se perdió la conexión de control"
+zh = "控制连接已断开"
+
+["err.dirs"]
+en = "Cannot create profile directories"
+ru = "Не удалось создать каталоги профиля"
+de = "Profilverzeichnisse können nicht erstellt werden"
+es = "No se pueden crear los directorios del perfil"
+zh = "无法创建配置文件目录"
+
+["err.exited"]
+en = "tor exited"
+ru = "tor завершился"
+de = "tor wurde beendet"
+es = "tor ha terminado"
+zh = "tor 已退出"
+
+["err.no_tor"]
+en = "tor executable not found (Tor folder next to the program or tor in PATH)"
+ru = "Не найден исполняемый файл tor (папка Tor рядом с программой или tor в PATH)"
+de = "Ausführbare tor-Datei nicht gefunden (Tor-Ordner neben dem Programm oder tor im PATH)"
+es = "No se encontró el ejecutable de tor (carpeta Tor junto al programa o tor en el PATH)"
+zh = "未找到 tor 可执行文件（程序旁的 Tor 文件夹或 PATH 中的 tor）"
+
+["err.not_running"]
+en = "Start Tor first"
+ru = "Сначала запустите Tor"
+de = "Starten Sie zuerst Tor"
+es = "Inicie Tor primero"
+zh = "请先启动 Tor"
+
+["err.start"]
+en = "Cannot start tor"
+ru = "Не удалось запустить tor"
+de = "tor kann nicht gestartet werden"
+es = "No se puede iniciar tor"
+zh = "无法启动 tor"
+
+["ex.country"]
+en = "Country codes"
+ru = "Коды стран"
+de = "Ländercodes"
+es = "Códigos de país"
+zh = "国家代码"
+
+["ex.csv"]
+en = "CSV"
+ru = "CSV"
+de = "CSV"
+es = "CSV"
+zh = "CSV"
+
+["ex.fallback"]
+en = "Fallback directories (FallbackDir)"
+ru = "Резервные каталоги (FallbackDir)"
+de = "Fallback-Verzeichnisse (FallbackDir)"
+es = "Directorios de respaldo (FallbackDir)"
+zh = "备用目录 (FallbackDir)"
+
+["ex.hash"]
+en = "Fingerprints"
+ru = "Хэши"
+de = "Fingerabdrücke"
+es = "Huellas digitales"
+zh = "指纹"
+
+["ex.ipv4"]
+en = "IPv4 addresses"
+ru = "IPv4-адреса"
+de = "IPv4-Adressen"
+es = "Direcciones IPv4"
+zh = "IPv4 地址"
+
+["ex.ipv4_bridge"]
+en = "Bridges (IPv4)"
+ru = "Мосты (IPv4)"
+de = "Brücken (IPv4)"
+es = "Puentes (IPv4)"
+zh = "网桥 (IPv4)"
+
+["ex.ipv4_cidr"]
+en = "IPv4 CIDR"
+ru = "IPv4 CIDR"
+de = "IPv4 CIDR"
+es = "IPv4 CIDR"
+zh = "IPv4 CIDR"
+
+["ex.ipv4_country"]
+en = "IPv4 + country code"
+ru = "IPv4 + код страны"
+de = "IPv4 + Ländercode"
+es = "IPv4 + código de país"
+zh = "IPv4 + 国家代码"
+
+["ex.ipv4_port"]
+en = "IPv4:port"
+ru = "IPv4:порт"
+de = "IPv4:Port"
+es = "IPv4:puerto"
+zh = "IPv4:端口"
+
+["ex.ipv4_socket"]
+en = "IPv4 sockets"
+ru = "IPv4-сокеты"
+de = "IPv4-Sockets"
+es = "Sockets IPv4"
+zh = "IPv4 套接字"
+
+["ex.ipv6"]
+en = "IPv6 addresses"
+ru = "IPv6-адреса"
+de = "IPv6-Adressen"
+es = "Direcciones IPv6"
+zh = "IPv6 地址"
+
+["ex.ipv6_bridge"]
+en = "Bridges (IPv6)"
+ru = "Мосты (IPv6)"
+de = "Brücken (IPv6)"
+es = "Puentes (IPv6)"
+zh = "网桥 (IPv6)"
+
+["ex.ipv6_country"]
+en = "IPv6 + country code"
+ru = "IPv6 + код страны"
+de = "IPv6 + Ländercode"
+es = "IPv6 + código de país"
+zh = "IPv6 + 国家代码"
+
+["ex.ipv6_port"]
+en = "[IPv6]:port"
+ru = "[IPv6]:порт"
+de = "[IPv6]:Port"
+es = "[IPv6]:puerto"
+zh = "[IPv6]:端口"
+
+["ex.ipv6_socket"]
+en = "IPv6 sockets"
+ru = "IPv6-сокеты"
+de = "IPv6-Sockets"
+es = "Sockets IPv6"
+zh = "IPv6 套接字"
+
+["ex.nickname"]
+en = "Nicknames"
+ru = "Ники"
+de = "Spitznamen"
+es = "Apodos"
+zh = "昵称"
+
+["exit"]
+en = "Exit"
+ru = "Выходные"
+de = "Exit"
+es = "Salida"
+zh = "出口"
+
+["exit_chain.started"]
+en = "Exit chain started"
+ru = "Цепочка выхода запущена"
+de = "Exit-Kette gestartet"
+es = "Cadena de salida iniciada"
+zh = "出口链已启动"
+
+["exit_proxy.add"]
+en = "+ Proxy"
+ru = "+ Прокси"
+de = "+ Proxy"
+es = "+ Proxy"
+zh = "+ 代理"
+
+["exit_proxy.check"]
+en = "Check through Tor"
+ru = "Проверить через Tor"
+de = "Über Tor prüfen"
+es = "Comprobar a través de Tor"
+zh = "通过 Tor 检查"
+
+["exit_proxy.checking"]
+en = "Checking…"
+ru = "Проверка…"
+de = "Wird geprüft…"
+es = "Comprobando…"
+zh = "正在检查…"
+
+["exit_proxy.fail"]
+en = "Failed"
+ru = "Ошибка"
+de = "Fehlgeschlagen"
+es = "Error"
+zh = "失败"
+
+["exit_proxy.ok"]
+en = "OK"
+ru = "Работает"
+de = "OK"
+es = "OK"
+zh = "正常"
+
+["exits"]
+en = "Exits"
+ru = "Выходы"
+de = "Exits"
+es = "Salidas"
+zh = "出口"
+
+["extract.copied"]
+en = "Copied to clipboard"
+ru = "Скопировано в буфер обмена"
+de = "In die Zwischenablage kopiert"
+es = "Copiado al portapapeles"
+zh = "已复制到剪贴板"
+
+["fallback_dirs"]
+en = "Fallback directories"
+ru = "Резервные каталоги"
+de = "Fallback-Verzeichnisse"
+es = "Directorios de respaldo"
+zh = "备用目录"
+
+["fav.entry"]
+en = "Favourite entry nodes"
+ru = "Избранные входные узлы"
+de = "Bevorzugte Entry-Knoten"
+es = "Nodos de entrada favoritos"
+zh = "收藏的入口节点"
+
+["fav.exclude"]
+en = "Excluded nodes"
+ru = "Исключённые узлы"
+de = "Excluded-Knoten"
+es = "Nodos excluidos"
+zh = "排除的节点"
+
+["fav.exit"]
+en = "Favourite exit nodes"
+ru = "Избранные выходные узлы"
+de = "Bevorzugte Exit-Knoten"
+es = "Nodos de salida favoritos"
+zh = "收藏的出口节点"
+
+["fav.middle"]
+en = "Favourite middle nodes"
+ru = "Избранные промежуточные узлы"
+de = "Bevorzugte Middle-Knoten"
+es = "Nodos intermedios favoritos"
+zh = "收藏的中间节点"
+
+["flags.hint"]
+en = "Guard · Fast · Stable · Exit / Hidden-service directory"
+ru = "Сторожевой · Быстрый · Стабильный · Выходной / Каталог скрытых сервисов"
+de = "Guard · Fast · Stable · Exit / Verzeichnis versteckter Dienste"
+es = "Guard · Rápido · Estable · Salida / Directorio de servicios ocultos"
+zh = "守卫 · 快速 · 稳定 · 出口 / 隐匿服务目录"
+
+["hide"]
+en = "Hide to tray"
+ru = "Свернуть в трей"
+de = "In den Tray minimieren"
+es = "Minimizar a la bandeja"
+zh = "最小化到托盘"
+
+["host"]
+en = "Host"
+ru = "Адрес"
+de = "Host"
+es = "Host"
+zh = "主机"
+
+["hs.add"]
+en = "+ Hidden service"
+ru = "+ Скрытый сервис"
+de = "+ Versteckter Dienst"
+es = "+ Servicio oculto"
+zh = "+ 隐匿服务"
+
+["hs.add_port"]
+en = "+ port"
+ru = "+ порт"
+de = "+ Port"
+es = "+ puerto"
+zh = "+ 端口"
+
+["hs.intro"]
+en = "Intro points"
+ru = "Точек входа"
+de = "Einführungspunkte"
+es = "Puntos de introducción"
+zh = "介绍点"
+
+["hs.name"]
+en = "Name"
+ru = "Название"
+de = "Name"
+es = "Nombre"
+zh = "名称"
+
+["hs.streams"]
+en = "Max streams"
+ru = "Макс. соединений"
+de = "Max. Verbindungen"
+es = "Máx. conexiones"
+zh = "最大连接数"
+
+["issue.hs_no_ports"]
+en = "Hidden service has no ports"
+ru = "У скрытого сервиса не указаны порты"
+de = "Der versteckte Dienst hat keine Ports"
+es = "El servicio oculto no tiene puertos"
+zh = "隐匿服务未指定端口"
+
+["issue.invalid_bridge"]
+en = "Invalid bridge"
+ru = "Неверный мост"
+de = "Ungültige Brücke"
+es = "Puente no válido"
+zh = "无效的网桥"
+
+["issue.invalid_hs_name"]
+en = "Invalid or duplicate hidden service name"
+ru = "Неверное или повторяющееся имя скрытого сервиса"
+de = "Ungültiger oder doppelter Name des versteckten Dienstes"
+es = "Nombre de servicio oculto no válido o duplicado"
+zh = "隐匿服务名称无效或重复"
+
+["issue.invalid_port"]
+en = "Invalid port"
+ru = "Неверный порт"
+de = "Ungültiger Port"
+es = "Puerto no válido"
+zh = "无效的端口"
+
+["issue.no_bridges"]
+en = "No usable bridges in the list"
+ru = "В списке нет подходящих мостов"
+de = "Keine verwendbaren Brücken in der Liste"
+es = "No hay puentes utilizables en la lista"
+zh = "列表中没有可用的网桥"
+
+["issue.proxy_address_required"]
+en = "Proxy address is required"
+ru = "Не указан адрес прокси"
+de = "Proxy-Adresse erforderlich"
+es = "Se requiere la dirección del proxy"
+zh = "需要代理地址"
+
+["issue.similar_ports"]
+en = "The same port is used more than once"
+ru = "Один и тот же порт используется несколько раз"
+de = "Derselbe Port wird mehrfach verwendet"
+es = "El mismo puerto se usa más de una vez"
+zh = "同一端口被多次使用"
+
+["issue.transport_handler_missing"]
+en = "Pluggable transport program not found"
+ru = "Не найдена программа подключаемого транспорта"
+de = "Programm für den steckbaren Transport nicht gefunden"
+es = "No se encontró el programa del transporte conectable"
+zh = "未找到可插拔传输程序"
+
+["middle"]
+en = "Middle"
+ru = "Промежуточные"
+de = "Middle"
+es = "Intermedio"
+zh = "中间"
+
+["min_weight"]
+en = "Weight ≥ MB"
+ru = "Вес ≥ МБ"
+de = "Gewicht ≥ MB"
+es = "Peso ≥ MB"
+zh = "权重 ≥ MB"
+
+["ms"]
+en = "ms"
+ru = "мс"
+de = "ms"
+es = "ms"
+zh = "毫秒"
+
+["options.changed"]
+en = "Settings changed"
+ru = "Настройки изменены"
+de = "Einstellungen geändert"
+es = "Configuración modificada"
+zh = "设置已更改"
+
+["pt.add"]
+en = "+ Transport"
+ru = "+ Транспорт"
+de = "+ Transport"
+es = "+ Transporte"
+zh = "+ 传输"
+
+["pt.auto"]
+en = "Auto"
+ru = "Авто"
+de = "Auto"
+es = "Auto"
+zh = "自动"
+
+["pt.both"]
+en = "Both"
+ru = "Клиент и сервер"
+de = "Client und Server"
+es = "Cliente y servidor"
+zh = "客户端和服务器"
+
+["pt.client"]
+en = "Client"
+ru = "Клиент"
+de = "Client"
+es = "Cliente"
+zh = "客户端"
+
+["pt.disabled"]
+en = "Disabled"
+ru = "Выключен"
+de = "Deaktiviert"
+es = "Desactivado"
+zh = "已禁用"
+
+["pt.enabled"]
+en = "Enabled"
+ru = "Включён"
+de = "Aktiviert"
+es = "Activado"
+zh = "已启用"
+
+["pt.reset"]
+en = "Reset to defaults"
+ru = "Сбросить по умолчанию"
+de = "Auf Standard zurücksetzen"
+es = "Restablecer valores predeterminados"
+zh = "恢复默认值"
+
+["pt.server"]
+en = "Server"
+ru = "Сервер"
+de = "Server"
+es = "Servidor"
+zh = "服务器"
+
+["remove"]
+en = "Remove"
+ru = "Удалить"
+de = "Entfernen"
+es = "Eliminar"
+zh = "删除"
+
+["reverse"]
+en = "Invert"
+ru = "Инвертировать"
+de = "Umkehren"
+es = "Invertir"
+zh = "反选"
+
+["runtime.stub"]
+en = "Runtime not connected yet. Use --demo to preview the interface."
+ru = "Среда выполнения не подключена. Запустите с --demo для просмотра интерфейса."
+de = "Laufzeitumgebung noch nicht verbunden. Mit --demo lässt sich die Oberfläche ansehen."
+es = "El entorno de ejecución aún no está conectado. Use --demo para ver la interfaz."
+zh = "运行时尚未连接。使用 --demo 预览界面。"
+
+["scan"]
+en = "Scan"
+ru = "Сканировать"
+de = "Scannen"
+es = "Escanear"
+zh = "扫描"
+
+["scan.alive"]
+en = "Checking availability"
+ru = "Проверка доступности"
+de = "Erreichbarkeit wird geprüft"
+es = "Comprobando disponibilidad"
+zh = "正在检查可用性"
+
+["scan.alive_all"]
+en = "Availability of all relays"
+ru = "Доступность всех узлов"
+de = "Erreichbarkeit aller Relais"
+es = "Disponibilidad de todos los relays"
+zh = "所有中继的可用性"
+
+["scan.all"]
+en = "All relays"
+ru = "Все узлы"
+de = "Alle Relais"
+es = "Todos los relays"
+zh = "所有中继"
+
+["scan.busy"]
+en = "A scan is already running or scanning is disabled"
+ru = "Сканирование уже идёт или отключено в настройках"
+de = "Ein Scan läuft bereits oder das Scannen ist deaktiviert"
+es = "Ya hay un escaneo en curso o el escaneo está desactivado"
+zh = "扫描已在进行或扫描已禁用"
+
+["scan.error"]
+en = "Scanner"
+ru = "Сканер"
+de = "Scanner"
+es = "Escáner"
+zh = "扫描器"
+
+["scan.failed"]
+en = "New and failed"
+ru = "Новые и недоступные"
+de = "Neue und ausgefallene"
+es = "Nuevos y fallidos"
+zh = "新增和失败的"
+
+["scan.guards"]
+en = "Guards"
+ru = "Сторожевые узлы"
+de = "Guards"
+es = "Guards"
+zh = "守卫节点"
+
+["scan.new"]
+en = "New relays"
+ru = "Новые узлы"
+de = "Neue Relais"
+es = "Relays nuevos"
+zh = "新中继"
+
+["scan.ping"]
+en = "Measuring ping"
+ru = "Измерение пинга"
+de = "Ping wird gemessen"
+es = "Midiendo el ping"
+zh = "正在测量 Ping"
+
+["scan.ping_all"]
+en = "Ping of all relays"
+ru = "Пинг всех узлов"
+de = "Ping aller Relais"
+es = "Ping de todos los relays"
+zh = "所有中继的 Ping"
+
+["scan.selected"]
+en = "Selected relays"
+ru = "Выбранные узлы"
+de = "Ausgewählte Relais"
+es = "Relays seleccionados"
+zh = "选定的中继"
+
+["scan.stop"]
+en = "Stop scan"
+ru = "Остановить сканирование"
+de = "Scan anhalten"
+es = "Detener el escaneo"
+zh = "停止扫描"
+
+["search"]
+en = "Search…"
+ru = "Поиск…"
+de = "Suchen…"
+es = "Buscar…"
+zh = "搜索…"
+
+["server.address"]
+en = "Server address"
+ru = "Адрес сервера"
+de = "Serveradresse"
+es = "Dirección del servidor"
+zh = "服务器地址"
+
+["server.bridge"]
+en = "Bridge"
+ru = "Мост"
+de = "Brücke"
+es = "Puente"
+zh = "网桥"
+
+["server.fingerprint"]
+en = "Fingerprint"
+ru = "Отпечаток"
+de = "Fingerabdruck"
+es = "Huella digital"
+zh = "指纹"
+
+["show.hide"]
+en = "Show / hide"
+ru = "Показать / скрыть"
+de = "Anzeigen / ausblenden"
+es = "Mostrar / ocultar"
+zh = "显示 / 隐藏"
+
+["tpl"]
+en = "Templates"
+ru = "Шаблоны"
+de = "Vorlagen"
+es = "Plantillas"
+zh = "模板"
+
+["tpl.countries"]
+en = "Countries"
+ru = "Страны"
+de = "Länder"
+es = "Países"
+zh = "国家"
+
+["tpl.excludes"]
+en = "Excluded nodes"
+ru = "Исключённые узлы"
+de = "Excluded-Knoten"
+es = "Nodos excluidos"
+zh = "排除的节点"
+
+["tpl.load"]
+en = "Load"
+ru = "Загрузить"
+de = "Laden"
+es = "Cargar"
+zh = "加载"
+
+["tpl.routers"]
+en = "Favourite nodes"
+ru = "Избранные узлы"
+de = "Bevorzugte Knoten"
+es = "Nodos favoritos"
+zh = "收藏的节点"
+
+["transports"]
+en = "Pluggable transports"
+ru = "Подключаемые транспорты"
+de = "Steckbare Transporte"
+es = "Transportes conectables"
+zh = "可插拔传输"
+
+["transports.handler"]
+en = "Handler"
+ru = "Обработчик"
+de = "Handler"
+es = "Manejador"
+zh = "处理程序"
+
+["transports.names"]
+en = "Transports"
+ru = "Транспорты"
+de = "Transporte"
+es = "Transportes"
+zh = "传输"
+
+["transports.params"]
+en = "Parameters"
+ru = "Параметры"
+de = "Parameter"
+es = "Parámetros"
+zh = "参数"
+
+["tray.unavailable"]
+en = "Tray unavailable — minimizing and closing keep normal desktop behavior."
+ru = "Трей недоступен — сворачивание и закрытие работают как обычно."
+de = "Tray nicht verfügbar — Minimieren und Schließen verhalten sich wie gewohnt."
+es = "Bandeja no disponible: minimizar y cerrar funcionan como de costumbre."
+zh = "托盘不可用——最小化和关闭按常规方式工作。"
+
+["unique_by_type"]
+en = "Unique by node type"
+ru = "Уникальность по типу узла"
+de = "Eindeutig nach Knotentyp"
+es = "Únicos por tipo de nodo"
+zh = "按节点类型去重"
+
+["upnp.mapped"]
+en = "ports forwarded"
+ru = "портов проброшено"
+de = "Ports weitergeleitet"
+es = "puertos redirigidos"
+zh = "个端口已转发"
+
+["upnp.none"]
+en = "no private interface or gateway"
+ru = "нет локального интерфейса или шлюза"
+de = "keine private Schnittstelle oder kein Gateway"
+es = "sin interfaz privada ni puerta de enlace"
+zh = "没有私有接口或网关"
+
+["user"]
+en = "User"
+ru = "Логин"
+de = "Benutzer"
+es = "Usuario"
+zh = "用户名"
+
+["zoom"]
+en = "Zoom"
+ru = "Масштаб"
+de = "Zoom"
+es = "Zoom"
+zh = "缩放"

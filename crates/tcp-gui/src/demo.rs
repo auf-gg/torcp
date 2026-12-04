@@ -80,7 +80,7 @@ impl DemoSource {
             let _ = source.sink.send(AppEvent::Log(LogLine {
                 time: format!("12:{:02}:{:02}", i / 60, i % 60),
                 level,
-                text: tr("gui.demo.log", text),
+                text: text.to_owned(),
             }));
         }
         source

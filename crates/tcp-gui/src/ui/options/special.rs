@@ -61,7 +61,7 @@ fn templates(ui: &mut egui::Ui, draft: &mut Settings) {
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut name).hint_text(tr("257", "Template name")).desired_width(200.0));
             let valid = Template::valid_name(&name);
-            if ui.add_enabled(valid, egui::Button::new(tr("gui.tpl.save", "Save template"))).clicked() {
+            if ui.add_enabled(valid, egui::Button::new(tr("256", "Save template"))).clicked() {
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_secs() as i64)

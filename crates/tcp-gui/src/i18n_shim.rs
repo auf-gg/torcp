@@ -1,6 +1,8 @@
 //! Languages.pas `TransStr`/`Load`: GUI strings by Delphi string ID through
 //! `tcp_core::i18n`, with the caller's default for IDs the catalogs don't have
-//! (`gui.*` port-only strings get Russian texts here).
+//! (`gui.*` port-only strings come from `assets/gui-strings.toml`).
+
+use std::collections::HashMap;
 
 /// Language code (`ru`, `en`, …) for a Windows locale id stored in `Main/Language`.
 pub fn language_for_locale(locale: i64) -> String {
@@ -39,151 +41,24 @@ pub fn apply_language(locale: i64) {
         }
 }
 
-/// Translate `id`; fall back to `default` when the current language lacks it.
+/// Port-only `gui.*` strings: id → language code → text (`assets/gui-strings.toml`).
+static GUI_STRINGS: std::sync::LazyLock<HashMap<String, HashMap<String, String>>> =
+    std::sync::LazyLock::new(|| {
+        toml::from_str(include_str!("../assets/gui-strings.toml")).expect("valid gui-strings.toml")
+    });
+
+/// Translate `id`; fall back to English, then to `default`.
 pub fn tr(id: &str, default: &str) -> String {
     if let Some(rest) = id.strip_prefix("gui.") {
-        if tcp_core::i18n::current().code == "ru"
-            && let Some(text) = gui_ru(rest) {
-                return text.to_owned();
-            }
-        return default.to_owned();
+        let lang = tcp_core::i18n::current();
+        return GUI_STRINGS
+            .get(rest)
+            .and_then(|texts| texts.get(lang.code.as_str()).or_else(|| texts.get("en")))
+            .cloned()
+            .unwrap_or_else(|| default.to_owned());
     }
     let text = tcp_core::i18n::tr(id);
     if text == id || text.is_empty() { default.to_owned() } else { text }
-}
-
-fn gui_ru(id: &str) -> Option<&'static str> {
-    Some(match id {
-        "dark" => "Тёмная тема",
-        "hide" => "Свернуть в трей",
-        "show.hide" => "Показать / скрыть",
-        "zoom" => "Масштаб",
-        "ms" => "мс",
-        "tray.unavailable" => "Трей недоступен — сворачивание и закрытие работают как обычно.",
-        "runtime.stub" => "Среда выполнения не подключена. Запустите с --demo для просмотра интерфейса.",
-        "demo.banner" => "ДЕМО · Только синтетические данные. Tor не запущен, сеть не используется.",
-        "reset.hint" => "Щелчок правой или средней кнопкой сбрасывает значение по умолчанию.",
-        "err.no_tor" => "Не найден исполняемый файл tor (папка Tor рядом с программой или tor в PATH)",
-        "err.start" => "Не удалось запустить tor",
-        "err.control" => "Не удалось подключиться к управляющему порту",
-        "err.control_lost" => "Соединение с управляющим портом потеряно",
-        "err.exited" => "tor завершился",
-        "err.dirs" => "Не удалось создать каталоги профиля",
-        "col.id" => "ID",
-        "col.flags" => "Флаги",
-        "host" => "Адрес",
-        "bridges.list" => "Встроенные мосты",
-        "exit_policy" => "Политика выхода",
-        "entry" => "Входные",
-        "middle" => "Промежуточные",
-        "exit" => "Выходные",
-        "fallback_dirs" => "Резервные каталоги",
-        "unique_by_type" => "Уникальность по типу узла",
-        "read_only" => "Только чтение",
-        "options.changed" => "Настройки изменены",
-        "fav.entry" => "Избранные входные узлы",
-        "fav.middle" => "Избранные промежуточные узлы",
-        "fav.exit" => "Избранные выходные узлы",
-        "fav.exclude" => "Исключённые узлы",
-        "hs.name" => "Название",
-        "hs.intro" => "Точек входа",
-        "hs.streams" => "Макс. соединений",
-        "hs.add_port" => "+ порт",
-        "hs.add" => "+ Скрытый сервис",
-        "options.applied" => "Настройки применены",
-        "alive" => "Живые",
-        "reverse" => "Инвертировать",
-        "all_countries" => "Все страны",
-        "all_lists" => "Любой список",
-        "min_weight" => "Вес ≥ МБ",
-        "search" => "Поиск…",
-        "add" => "Добавить",
-        "remove" => "Удалить",
-        "copy_fingerprint" => "Копировать отпечаток",
-        "exits" => "Выходы",
-        "user" => "Логин",
-        "language" => "Язык интерфейса",
-        "tpl" => "Шаблоны",
-        "tpl.countries" => "Страны",
-        "tpl.routers" => "Избранные узлы",
-        "tpl.excludes" => "Исключённые узлы",
-        "tpl.save" => "Сохранить шаблон",
-        "tpl.load" => "Загрузить",
-        "extract" => "Извлечь данные",
-        "extract.copied" => "Скопировано в буфер обмена",
-        "ex.ipv4_port" => "IPv4:порт",
-        "ex.ipv4" => "IPv4-адреса",
-        "ex.ipv6" => "IPv6-адреса",
-        "ex.ipv6_port" => "[IPv6]:порт",
-        "ex.ipv4_socket" => "IPv4-сокеты",
-        "ex.ipv6_socket" => "IPv6-сокеты",
-        "ex.ipv4_cidr" => "IPv4 CIDR",
-        "ex.hash" => "Хэши",
-        "ex.nickname" => "Ники",
-        "ex.country" => "Коды стран",
-        "ex.ipv4_country" => "IPv4 + код страны",
-        "ex.ipv6_country" => "IPv6 + код страны",
-        "ex.ipv4_bridge" => "Мосты (IPv4)",
-        "ex.ipv6_bridge" => "Мосты (IPv6)",
-        "ex.fallback" => "Резервные каталоги (FallbackDir)",
-        "ex.csv" => "CSV",
-        "server.address" => "Адрес сервера",
-        "server.fingerprint" => "Отпечаток",
-        "server.bridge" => "Мост",
-        "upnp.none" => "нет локального интерфейса или шлюза",
-        "upnp.mapped" => "портов проброшено",
-        "col.purpose" => "Назначение",
-        "close_exit_circuits" => "Закрыть все выходные цепочки",
-        "close_streams" => "Закрыть соединения",
-        "circ.filter" => "Фильтр цепочек",
-        "circ.hide_empty" => "Скрывать цепочки без соединений",
-        "circ.always_exit" => "Всегда показывать выходную цепочку",
-        "bridge.dead" => "Мост исключён после неудачных загрузок каталога",
-        "transports" => "Подключаемые транспорты",
-        "transports.names" => "Транспорты",
-        "transports.handler" => "Обработчик",
-        "transports.params" => "Параметры",
-        "pt.client" => "Клиент",
-        "pt.server" => "Сервер",
-        "pt.both" => "Клиент и сервер",
-        "pt.auto" => "Авто",
-        "pt.enabled" => "Включён",
-        "pt.disabled" => "Выключен",
-        "pt.add" => "+ Транспорт",
-        "pt.reset" => "Сбросить по умолчанию",
-        "scan" => "Сканировать",
-        "scan.new" => "Новые узлы",
-        "scan.failed" => "Новые и недоступные",
-        "scan.all" => "Все узлы",
-        "scan.ping_all" => "Пинг всех узлов",
-        "scan.alive_all" => "Доступность всех узлов",
-        "scan.guards" => "Сторожевые узлы",
-        "scan.selected" => "Выбранные узлы",
-        "scan.stop" => "Остановить сканирование",
-        "scan.busy" => "Сканирование уже идёт или отключено в настройках",
-        "scan.error" => "Сканер",
-        "scan.ping" => "Измерение пинга",
-        "scan.alive" => "Проверка доступности",
-        "autosel" => "Автоподбор узлов",
-        "autosel.no_relays" => "Список узлов пуст",
-        "autosel.done" => "Подобрано входных / промежуточных / выходных",
-        "err.not_running" => "Сначала запустите Tor",
-        "exit_proxy.add" => "+ Прокси",
-        "exit_proxy.check" => "Проверить через Tor",
-        "exit_proxy.ok" => "Работает",
-        "exit_proxy.checking" => "Проверка…",
-        "exit_proxy.fail" => "Ошибка",
-        "exit_chain.started" => "Цепочка выхода запущена",
-        "issue.transport_handler_missing" => "Не найдена программа подключаемого транспорта",
-        "issue.similar_ports" => "Один и тот же порт используется несколько раз",
-        "issue.invalid_port" => "Неверный порт",
-        "issue.proxy_address_required" => "Не указан адрес прокси",
-        "issue.invalid_bridge" => "Неверный мост",
-        "issue.no_bridges" => "В списке нет подходящих мостов",
-        "issue.invalid_hs_name" => "Неверное или повторяющееся имя скрытого сервиса",
-        "issue.hs_no_ports" => "У скрытого сервиса не указаны порты",
-        _ => return None,
-    })
 }
 
 #[cfg(test)]
@@ -198,5 +73,72 @@ mod tests {
         assert_eq!(system_language_for_tag("fr-FR"), 1033);
         assert_eq!(system_language_for_tag(""), 1033);
         assert_eq!(language_for_locale(1031), "de");
+    }
+
+    /// Every `"gui.*"` id in the sources has all five languages, and the English
+    /// default written in the code matches the table.
+    #[test]
+    fn gui_strings_are_complete() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut used = std::collections::BTreeMap::<String, Option<String>>::new();
+        let mut stack = vec![dir];
+        while let Some(path) = stack.pop() {
+            if path.is_dir() {
+                stack.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+                continue;
+            }
+            if path.extension().is_none_or(|e| e != "rs") || path.ends_with("i18n_shim.rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (pos, _) in text.match_indices("\"gui.") {
+                let rest = &text[pos + 5..];
+                let Some(end) = rest.find('"') else { continue };
+                let id = &rest[..end];
+                if id.is_empty() || id.ends_with('.') || id.contains('{') {
+                    continue;
+                }
+                let after = rest[end + 1..].trim_start();
+                let default = after
+                    .strip_prefix(',')
+                    .map(str::trim_start)
+                    .and_then(|a| a.strip_prefix('"'))
+                    .and_then(|a| a.find('"').map(|e| a[..e].to_owned()));
+                used.entry(id.to_owned()).or_insert(None).get_or_insert_with(String::new);
+                if let Some(default) = default {
+                    used.insert(id.to_owned(), Some(default));
+                }
+            }
+        }
+        // Built from data at run time.
+        for id in ["accent.0", "accent.1", "accent.2"] {
+            used.insert(id.into(), None);
+        }
+        for id in tcp_core::apply::ISSUE_IDS {
+            used.insert(format!("issue.{id}"), None);
+        }
+        let mut problems = Vec::new();
+        for (id, default) in &used {
+            let Some(texts) = GUI_STRINGS.get(id) else {
+                problems.push(format!("{id}: missing"));
+                continue;
+            };
+            for lang in ["en", "ru", "de", "es", "zh"] {
+                if texts.get(lang).is_none_or(|t| t.trim().is_empty()) {
+                    problems.push(format!("{id}: no {lang}"));
+                }
+            }
+            if let Some(default) = default.as_deref().filter(|d| !d.is_empty())
+                && texts.get("en").map(String::as_str) != Some(default)
+            {
+                problems.push(format!("{id}: code default {default:?} != en"));
+            }
+        }
+        for id in GUI_STRINGS.keys() {
+            if !used.contains_key(id) {
+                problems.push(format!("{id}: unused"));
+            }
+        }
+        assert!(problems.is_empty(), "{problems:#?}");
     }
 }

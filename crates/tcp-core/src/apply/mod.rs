@@ -62,8 +62,24 @@ pub struct Issue {
     pub blocking: bool,
 }
 
+/// Symbolic (non-numeric) `Issue::message_id`s; the GUI translates them as `gui.issue.<id>`.
+pub const ISSUE_IDS: &[&str] = &[
+    "hs_no_ports",
+    "invalid_bridge",
+    "invalid_hs_name",
+    "invalid_port",
+    "no_bridges",
+    "proxy_address_required",
+    "similar_ports",
+    "transport_handler_missing",
+];
+
 impl Issue {
     fn new(tab: OptionsTab, field: &str, message_id: &str, args: Vec<String>, blocking: bool) -> Self {
+        debug_assert!(
+            message_id.bytes().all(|b| b.is_ascii_digit()) || ISSUE_IDS.contains(&message_id),
+            "add {message_id:?} to ISSUE_IDS"
+        );
         Self { tab, field: Some(field.into()), message_id: message_id.into(), args, blocking }
     }
 }

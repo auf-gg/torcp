@@ -1394,18 +1394,7 @@ fn issue_text(issue: &tcp_core::apply::Issue) -> String {
     let text = if id.chars().all(|c| c.is_ascii_digit()) {
         tr(id, id)
     } else {
-        let english = match id.as_str() {
-            "transport_handler_missing" => "Pluggable transport program not found",
-            "similar_ports" => "The same port is used more than once",
-            "invalid_port" => "Invalid port",
-            "proxy_address_required" => "Proxy address is required",
-            "invalid_bridge" => "Invalid bridge",
-            "no_bridges" => "No usable bridges in the list",
-            "invalid_hs_name" => "Invalid or duplicate hidden service name",
-            "hs_no_ports" => "Hidden service has no ports",
-            other => other,
-        };
-        tr(&format!("gui.issue.{id}"), english)
+        tr(&format!("gui.issue.{id}"), id)
     };
     if issue.args.is_empty() { text } else { format!("{text} ({})", issue.args.join(", ")) }
 }

@@ -326,13 +326,13 @@ pub fn bridges_and_transports(
                         &format!("{} exec {}{params}", names.join(","), path_str(f)),
                         F,
                     )?,
-                    None => warnings.push(super::Issue {
-                        tab: super::OptionsTab::Network,
-                        field: Some("transports".into()),
-                        message_id: "transport_handler_missing".into(),
-                        args: vec![t.handler.clone()],
-                        blocking: false,
-                    }),
+                    None => warnings.push(super::Issue::new(
+                        super::OptionsTab::Network,
+                        "transports",
+                        "transport_handler_missing",
+                        vec![t.handler.clone()],
+                        false,
+                    )),
                 }
             }
         }

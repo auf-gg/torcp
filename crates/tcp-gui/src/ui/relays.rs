@@ -124,26 +124,26 @@ pub(crate) const EXTRACT_FORMATS: [(tcp_core::routers::ExtractFormat, &str, &str
     use tcp_core::routers::ExtractFormat as F;
     [
         (F::Ipv4Port, "gui.ex.ipv4_port", "IPv4:port"),
-        (F::Ipv4, "gui.ex.ipv4", "IPv4"),
-        (F::Ipv6, "gui.ex.ipv6", "IPv6"),
+        (F::Ipv4, "gui.ex.ipv4", "IPv4 addresses"),
+        (F::Ipv6, "gui.ex.ipv6", "IPv6 addresses"),
         (F::Ipv6Port, "gui.ex.ipv6_port", "[IPv6]:port"),
-        (F::Ipv4Socket, "gui.ex.ipv4_socket", "IPv4 socket"),
-        (F::Ipv6Socket, "gui.ex.ipv6_socket", "IPv6 socket"),
+        (F::Ipv4Socket, "gui.ex.ipv4_socket", "IPv4 sockets"),
+        (F::Ipv6Socket, "gui.ex.ipv6_socket", "IPv6 sockets"),
         (F::Ipv4Cidr, "gui.ex.ipv4_cidr", "IPv4 CIDR"),
-        (F::Hash, "gui.ex.hash", "Fingerprint"),
-        (F::Nickname, "gui.ex.nickname", "Nickname"),
-        (F::CountryCode, "gui.ex.country", "Country code"),
+        (F::Hash, "gui.ex.hash", "Fingerprints"),
+        (F::Nickname, "gui.ex.nickname", "Nicknames"),
+        (F::CountryCode, "gui.ex.country", "Country codes"),
         (F::Ipv4CountryCode, "gui.ex.ipv4_country", "IPv4 + country code"),
         (F::Ipv6CountryCode, "gui.ex.ipv6_country", "IPv6 + country code"),
-        (F::Ipv4Bridge, "gui.ex.ipv4_bridge", "Bridge (IPv4)"),
-        (F::Ipv6Bridge, "gui.ex.ipv6_bridge", "Bridge (IPv6)"),
-        (F::FallbackDir, "gui.ex.fallback", "FallbackDir"),
+        (F::Ipv4Bridge, "gui.ex.ipv4_bridge", "Bridges (IPv4)"),
+        (F::Ipv6Bridge, "gui.ex.ipv6_bridge", "Bridges (IPv6)"),
+        (F::FallbackDir, "gui.ex.fallback", "Fallback directories (FallbackDir)"),
         (F::Csv, "gui.ex.csv", "CSV"),
     ]
 };
 
 pub(crate) fn extract_menu(ui: &mut Ui, ids: &[String], commands: &mut Vec<AppCommand>) {
-    ui.menu_button(tr("gui.extract", "Extract data"), |ui| {
+    ui.menu_button(tr("669", "Extract data"), |ui| {
         for (format, id, text) in EXTRACT_FORMATS {
             if ui.button(tr(id, text)).clicked() {
                 commands.push(AppCommand::Extract { ids: ids.to_vec(), format });
