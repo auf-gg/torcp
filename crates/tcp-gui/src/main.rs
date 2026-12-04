@@ -1,3 +1,6 @@
+// Release builds are GUI applications on Windows: no console window next to the panel.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 //! TorControlPanel.dpr entry point: profile resolution (`--profile=`), single instance per
 //! profile, settings/language loading, then the egui shell. `--demo` never starts Tor.
 

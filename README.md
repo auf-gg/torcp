@@ -21,6 +21,23 @@ development packages (`cargo build --no-default-features` builds without the tra
 On Linux the tray is used only when a StatusNotifier host is running; otherwise the
 window is never hidden. `TCP_NO_TRAY=1` disables the tray at run time.
 
+### Windows build from Linux
+
+Needs the MinGW-w64 cross compiler (`x86_64-w64-mingw32-gcc`) and a Rust toolchain
+(1.95 or newer) with the standard library for `x86_64-pc-windows-gnu`
+(`rustup target add x86_64-pc-windows-gnu`). A separate target directory keeps the
+Linux build cache intact:
+
+```bash
+CARGO_TARGET_DIR=target/win cargo build --release --target x86_64-pc-windows-gnu -p tcp-gui
+# → target/win/x86_64-pc-windows-gnu/release/tor-control-panel.exe
+```
+
+The executable needs only system DLLs (Windows 10 or newer). Release builds use the
+GUI subsystem, so no console window opens. Unpack the Tor Expert Bundle for Windows
+next to the executable: its `tor\` folder holds `tor.exe` and the pluggable
+transports, its `data\` folder the GeoIP files; both are found there.
+
 ## Where things live
 
 * Profile directory: `<program dir>/Data/<profile>/` when the program directory is
