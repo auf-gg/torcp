@@ -1,0 +1,165 @@
+//! Main.pas runtime/UI boundary; only presentation data lives here, domain types stay in model.
+
+use std::sync::{Arc, mpsc};
+
+use tcp_core::model::SpeedSample;
+
+use crate::widgets::{grid::GridRow, log_view::LogLine};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ConnectionState {
+    #[default]
+    Stopped,
+    Connecting(u8),
+    Running,
+}
+
+#[derive(Clone, Debug)]
+pub struct ClientStatus {
+    pub state: ConnectionState,
+    pub version: String,
+    pub exit_ip: String,
+    pub country: String,
+    pub profile: String,
+    pub received: u64,
+    pub sent: u64,
+    /// `lbStatusSocksAddr` / `lbStatusHttpAddr`; empty = disabled.
+    pub socks: String,
+    pub http: String,
+    /// Local exit-chain SOCKS listener while active (`StartExitChain`).
+    pub exit_chain: String,
+}
+
+impl Default for ClientStatus {
+    fn default() -> Self {
+        Self {
+            state: ConnectionState::Stopped,
+            version: String::new(),
+            exit_ip: String::new(),
+            country: String::new(),
+            profile: "User".into(),
+            received: 0,
+            sent: 0,
+            socks: String::new(),
+            http: String::new(),
+            exit_chain: String::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GridKind {
+    Relays,
+    Countries,
+    Circuits,
+    CircuitInfo,
+    Streams,
+    StreamInfo,
+}
+
+pub enum AppEvent {
+    Status(ClientStatus),
+    Rows {
+        kind: GridKind,
+        revision: u64,
+        rows: Vec<GridRow>,
+    },
+    /// Per-circuit detail rows, delivered together with `Rows { kind: Circuits, .. }`.
+    CircuitDetails(std::collections::HashMap<String, crate::ui::CircuitDetail>),
+    Traffic(SpeedSample),
+    Log(LogLine),
+    TrayReady(bool),
+    /// The runtime changed settings itself (node lists, hashed password…): refresh the
+    /// Options panel's applied state and draft.
+    SettingsChanged(Box<tcp_core::settings::Settings>),
+    /// Exit proxy check result text keyed by `exit_proxy_key` (`host:port:user`).
+    ExitProxyCheck { key: String, text: String },
+    Command(AppCommand),
+    Error(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum AppCommand {
+    Start,
+    Stop,
+    ChangeCircuit,
+    CloseCircuit(String),
+    RefreshRelays,
+    /// Relays panel filter bar (`SetRoutersFilter`, `edRoutersQuery`, `cbxRoutersCountry`).
+    RelaysFilter(RelaysFilterView),
+    /// Add/remove relays to a favourites or exclude list (`AddToNodesListClick`,
+    /// `RemoveFromNodeListClick`).
+    /// `btnExitProxyCheck`: check every exit proxy through tor.
+    CheckExitProxies,
+    NodeAction {
+        ids: Vec<String>,
+        kind: tcp_core::model::NodeType,
+        add: bool,
+    },
+    ApplyOptions,
+    /// Options panel "Apply": validated settings to persist and write into torrc.
+    ApplySettings(Box<tcp_core::settings::Settings>),
+    ToggleVisible,
+    ShowPanel(crate::ui::Panel),
+    Exit,
+}
+
+/// What the Relays panel filter bar selects.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct RelaysFilterView {
+    pub guard: bool,
+    pub exit: bool,
+    pub fast: bool,
+    pub stable: bool,
+    pub hsdir: bool,
+    pub alive: bool,
+    pub reverse: bool,
+    /// `None` = all countries, `Some("*")` = countries of the Filter tab, else a code.
+    pub country: Option<String>,
+    pub min_weight_mib: u32,
+    /// `USER_QUERY_*`: 0 hash, 1 nickname, 2 IPv4, 3 IPv6, 6 version, 7 ping, 8 transport.
+    pub query_type: u8,
+    pub query: String,
+    /// Show only relays in a favourites/exclude list.
+    pub list: Option<tcp_core::model::NodeType>,
+}
+
+/// Runtime adapters enqueue work here; implementations must never block the UI thread.
+pub trait CommandSink: Send {
+    fn send(&self, command: AppCommand);
+    /// Blocking: stop tor and persist state, waiting at most `timeout`. Called on exit.
+    fn shutdown(&self, timeout: std::time::Duration) {
+        let _ = timeout;
+    }
+}
+
+pub type Waker = Arc<dyn Fn() + Send + Sync>;
+
+/// Clone this into runtime tasks. `send` wakes eframe even while the window is hidden.
+#[derive(Clone)]
+pub struct EventSink {
+    sender: mpsc::Sender<AppEvent>,
+    wake: Waker,
+}
+
+impl EventSink {
+    /// Wake the GUI without an event (runtime producers that use their own channels).
+    pub fn wake(&self) {
+        (self.wake)();
+    }
+
+    /// Returns `false` when the GUI is gone (the event is dropped).
+    pub fn send(&self, event: AppEvent) -> bool {
+        if self.sender.send(event).is_err() {
+            return false;
+        }
+        (self.wake)();
+        true
+    }
+}
+
+pub fn event_channel(wake: Waker) -> (EventSink, mpsc::Receiver<AppEvent>) {
+    let (sender, receiver) = mpsc::channel();
+    (EventSink { sender, wake }, receiver)
+}

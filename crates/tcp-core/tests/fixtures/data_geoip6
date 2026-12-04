@@ -1,0 +1,4 @@
+# Tor geoip6: inclusive hexadecimal IPv6 addresses.
+2001:db8::,2001:db8::ffff,DE
+2001:db8:1::,2001:db8:1::ffff,US
+ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff,ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff,??

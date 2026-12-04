@@ -1,0 +1,45 @@
+[workspace]
+resolver = "3"
+members = ["crates/tcp-core", "crates/tcp-tor", "crates/tcp-gui"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.90"
+
+[workspace.dependencies]
+tcp-core = { path = "crates/tcp-core" }
+tcp-tor = { path = "crates/tcp-tor" }
+
+thiserror = "2"
+bitflags = { version = "2", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tokio = { version = "1.54", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros", "process", "fs"] }
+rand = "0.10"
+sha1 = "0.11"
+sha2 = "0.11"
+hmac = "0.13"
+hex = "0.4"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+ipnet = "2"
+fs4 = "1"
+directories = "6"
+encoding_rs = "0.8"
+tempfile = "3"
+if-addrs = "0.15"
+igd-next = { version = "0.18", features = ["aio_tokio"] }
+
+eframe = "0.38"
+egui = "0.38"
+egui_extras = "0.38"
+tray-icon = "0.28"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

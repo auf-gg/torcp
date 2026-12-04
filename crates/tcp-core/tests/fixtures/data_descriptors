@@ -1,0 +1,28 @@
+@source "192.0.2.100"
+@purpose bridge
+router Native 10.0.0.2 9001 0 0
+or-address [2001:db8::2]:9001
+platform Tor 0.4.8.20 on Linux
+fingerprint FFFF FFFF FFFF FFFF FFFF FFFF FFFF FFFF FFFF FFFF
+bandwidth 1048576 2097152 1536
+tunnelled-dir-server
+proto Conflux=1 Link=1-5
+router-signature
+-----BEGIN SIGNATURE-----
+AAAA
+-----END SIGNATURE-----
+@purpose bridge
+router Alpha 10.0.0.1 9001 0 0
+platform Tor 0.4.8.20 on Linux
+fingerprint 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000
+bandwidth 99999999 99999999 31457280
+router-signature
+-----BEGIN SIGNATURE-----
+AAAA
+-----END SIGNATURE-----
+router Ordinary 10.3.0.1 9001 0 0
+fingerprint 4444 4444 4444 4444 4444 4444 4444 4444 4444 4444
+router-signature
+@purpose bridge
+router Truncated 10.4.0.1 9001 0 0
+fingerprint 5555 5555 5555 5555 5555 5555 5555 5555 5555 5555

@@ -1,0 +1,299 @@
+//! Options editors that are not a single field: bridges/fallback-dir lists (`meBridges`,
+//! `meFallbackDirs`), builtin bridge list choice (`cbxBridgesList`), the country filter
+//! grid (`sgFilter`), favourite/exclude node lists (`meNodesList` + `lbFavorites*`) and the
+//! hidden services table (`sgHs` + `sgHsPorts`).
+
+use tcp_core::model::{COUNTRY_CODES, MAX_COUNTRIES};
+use tcp_core::settings::{
+    BridgesType, BuiltinDefaults, ExitProxySettings, FallbackDirsType, HiddenServicePort,
+    HiddenServiceSettings, Settings,
+};
+
+use super::Tab;
+use crate::i18n_shim::tr;
+
+/// Paths rendered here instead of by the generic editor.
+pub fn handled(path: &str) -> bool {
+    matches!(
+        path,
+        "network.bridges_list"
+            | "lists.use_favorites_entry"
+            | "lists.use_favorites_middle"
+            | "lists.use_favorites_exit"
+            | "lists.use_exclude_nodes"
+            | "filter.entry_nodes"
+            | "filter.middle_nodes"
+            | "filter.exit_nodes"
+    )
+}
+
+pub fn before_fields(ui: &mut egui::Ui, tab: Tab, draft: &mut Settings) {
+    if tab == Tab::Filter {
+        country_filter(ui, draft);
+    }
+}
+
+pub fn after_fields(ui: &mut egui::Ui, tab: Tab, draft: &mut Settings) {
+    match tab {
+        Tab::Network => bridges(ui, draft),
+        Tab::HiddenServices => hidden_services(ui, draft),
+        Tab::Lists => {
+            node_lists(ui, draft);
+            fallback_dirs(ui, draft);
+        }
+        _ => {}
+    }
+}
+
+fn list_text(lines: &[String]) -> String {
+    lines.join("\n")
+}
+
+fn text_lines(text: &str) -> Vec<String> {
+    text.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect()
+}
+
+fn memo(ui: &mut egui::Ui, id: &str, text: &mut String, hint: &str, valid: impl Fn(&str) -> bool) -> bool {
+    let mut editor = crate::widgets::list_editor::ListEditor { text: std::mem::take(text) };
+    let changed = editor.show(ui, id, hint, valid);
+    *text = editor.text;
+    changed
+}
+
+fn bridges(ui: &mut egui::Ui, draft: &mut Settings) {
+    ui.group(|ui| {
+        ui.set_width(ui.available_width() - 8.0);
+        ui.strong(tr("155", "Use bridges"));
+        if draft.network.bridges_type == BridgesType::Builtin {
+            let names: Vec<String> = BuiltinDefaults::get().bridges.keys().cloned().collect();
+            ui.horizontal(|ui| {
+                ui.label(tr("gui.bridges.list", "Builtin bridges"));
+                egui::ComboBox::from_id_salt("builtin-bridges")
+                    .selected_text(draft.network.bridges_list.clone())
+                    .show_ui(ui, |ui| {
+                        for name in names {
+                            ui.selectable_value(&mut draft.network.bridges_list, name.clone(), name);
+                        }
+                    });
+            });
+        }
+        if draft.network.bridges_type == BridgesType::User {
+            let mut text = list_text(&draft.bridges);
+            if memo(ui, "bridges", &mut text, &tr("210", "Click here to add bridges"), tcp_core::validate::valid_bridge) {
+                draft.bridges = text_lines(&text);
+            }
+        }
+    });
+}
+
+fn fallback_dirs(ui: &mut egui::Ui, draft: &mut Settings) {
+    if draft.lists.fallback_dirs_type != FallbackDirsType::User {
+        return;
+    }
+    ui.group(|ui| {
+        ui.set_width(ui.available_width() - 8.0);
+        ui.strong("FallbackDir");
+        let mut text = list_text(&draft.fallback_dirs);
+        if memo(ui, "fallback-dirs", &mut text, "", tcp_core::validate::valid_fallback_dir) {
+            draft.fallback_dirs = text_lines(&text);
+        }
+    });
+}
+
+fn codes(list: &str) -> Vec<String> {
+    list.split(',')
+        .map(|s| s.trim().trim_start_matches('{').trim_end_matches('}').to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn set_code(list: &mut String, code: &str, on: bool) {
+    let mut items = codes(list);
+    items.retain(|c| c != code);
+    if on {
+        items.push(code.to_owned());
+    }
+    items.sort();
+    *list = items.iter().map(|c| format!("{{{c}}}")).collect::<Vec<_>>().join(",");
+}
+
+/// `sgFilter`: per-country Entry/Middle/Exit selection (`ChangeFilter`).
+fn country_filter(ui: &mut egui::Ui, draft: &mut Settings) {
+    let entry = codes(&draft.filter.entry_nodes);
+    let middle = codes(&draft.filter.middle_nodes);
+    let exit = codes(&draft.filter.exit_nodes);
+    let mut rows: Vec<(String, &str)> = COUNTRY_CODES[..MAX_COUNTRIES]
+        .iter()
+        .filter(|c| **c != "??")
+        .map(|c| (tr(c, c), *c))
+        .collect();
+    rows.sort();
+    ui.group(|ui| {
+        ui.set_width(ui.available_width() - 8.0);
+        ui.strong(tr("120", "Filter"));
+        ui.label(format!(
+            "{}: {}   {}: {}   {}: {}",
+            tr("gui.entry", "Entry"),
+            entry.len(),
+            tr("gui.middle", "Middle"),
+            middle.len(),
+            tr("gui.exit", "Exit"),
+            exit.len()
+        ));
+        egui::ScrollArea::vertical().id_salt("country-filter").max_height(260.0).show(ui, |ui| {
+            egui::Grid::new("country-filter-grid").num_columns(4).striped(true).show(ui, |ui| {
+                ui.strong(tr("114", "Country"));
+                ui.strong(tr("gui.entry", "Entry"));
+                ui.strong(tr("gui.middle", "Middle"));
+                ui.strong(tr("gui.exit", "Exit"));
+                ui.end_row();
+                for (name, code) in rows {
+                    ui.label(format!("{name} ({code})"));
+                    for (list, set) in [
+                        (&mut draft.filter.entry_nodes, &entry),
+                        (&mut draft.filter.middle_nodes, &middle),
+                        (&mut draft.filter.exit_nodes, &exit),
+                    ] {
+                        let mut on = set.iter().any(|c| c == code);
+                        if ui.checkbox(&mut on, "").changed() {
+                            set_code(list, code, on);
+                        }
+                    }
+                    ui.end_row();
+                }
+            });
+        });
+    });
+}
+
+/// `meNodesList` per list type with the `lbFavorites*` enable switches.
+fn node_lists(ui: &mut egui::Ui, draft: &mut Settings) {
+    let lists = [
+        ("gui.fav.entry", "Favourite entry nodes", 0),
+        ("gui.fav.middle", "Favourite middle nodes", 1),
+        ("gui.fav.exit", "Favourite exit nodes", 2),
+        ("gui.fav.exclude", "Excluded nodes", 3),
+    ];
+    for (id, title, which) in lists {
+        ui.group(|ui| {
+            ui.set_width(ui.available_width() - 8.0);
+            let (enabled, text) = match which {
+                0 => (&mut draft.lists.use_favorites_entry, &mut draft.routers.entry_nodes),
+                1 => (&mut draft.lists.use_favorites_middle, &mut draft.routers.middle_nodes),
+                2 => (&mut draft.lists.use_favorites_exit, &mut draft.routers.exit_nodes),
+                _ => (&mut draft.lists.use_exclude_nodes, &mut draft.routers.exclude_nodes),
+            };
+            let mut on = *enabled != 0;
+            if ui.checkbox(&mut on, tr(id, title)).changed() {
+                *enabled = i64::from(on);
+            }
+            let mut lines = text.split(',').map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
+            if memo(ui, id, &mut lines, &tr("209", "Click here to add nodes"), |l| {
+                tcp_core::validate::valid_node(l).is_some()
+            }) {
+                *text = text_lines(&lines).join(",");
+            }
+        });
+    }
+}
+
+/// `sgHs`/`sgHsPorts`: hidden services with their port mappings.
+fn hidden_services(ui: &mut egui::Ui, draft: &mut Settings) {
+    let mut remove = None;
+    for (i, hs) in draft.hidden_services.iter_mut().enumerate() {
+        ui.group(|ui| {
+            ui.set_width(ui.available_width() - 8.0);
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut hs.enabled, "");
+                ui.label(tr("gui.hs.name", "Name"));
+                ui.add(egui::TextEdit::singleline(&mut hs.name).desired_width(160.0));
+                ui.label(tr("gui.hs.intro", "Intro points"));
+                ui.add(egui::DragValue::new(&mut hs.introduction_points).range(3..=20));
+                ui.label(tr("gui.hs.streams", "Max streams"));
+                ui.add(egui::DragValue::new(&mut hs.max_streams).range(0..=65535));
+                if ui.button("✖").clicked() {
+                    remove = Some(i);
+                }
+            });
+            let mut remove_port = None;
+            for (j, p) in hs.ports.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.add_space(24.0);
+                    ui.add(egui::TextEdit::singleline(&mut p.address).desired_width(120.0));
+                    ui.label(":");
+                    ui.add(egui::DragValue::new(&mut p.real_port).range(1..=65535));
+                    ui.label("→ onion:");
+                    ui.add(egui::DragValue::new(&mut p.virtual_port).range(1..=65535));
+                    if ui.small_button("✖").clicked() {
+                        remove_port = Some(j);
+                    }
+                });
+            }
+            if let Some(j) = remove_port {
+                hs.ports.remove(j);
+            }
+            if ui.small_button(tr("gui.hs.add_port", "+ port")).clicked() {
+                hs.ports.push(HiddenServicePort::default());
+            }
+        });
+    }
+    if let Some(i) = remove {
+        draft.hidden_services.remove(i);
+    }
+    if ui.button(tr("gui.hs.add", "+ Hidden service")).clicked() {
+        let n = draft.hidden_services.len() + 1;
+        draft.hidden_services.push(HiddenServiceSettings {
+            name: format!("service{n}"),
+            ports: vec![HiddenServicePort::default()],
+            ..HiddenServiceSettings::default()
+        });
+    }
+}
+
+/// ExitProxyForm: the exit proxy list (host, port, user, password, active) with checks.
+pub fn exit_proxies(
+    ui: &mut egui::Ui,
+    draft: &mut Settings,
+    checks: &std::collections::HashMap<String, String>,
+    commands: &mut Vec<crate::view_model::AppCommand>,
+) {
+    ui.group(|ui| {
+        ui.set_width(ui.available_width() - 8.0);
+        ui.strong(tr("709", "Exit chain"));
+        let mut remove = None;
+        egui::Grid::new("exit-proxies").num_columns(7).spacing([8.0, 4.0]).show(ui, |ui| {
+            ui.label("");
+            ui.strong(tr("gui.host", "Host"));
+            ui.strong(tr("153", "Port"));
+            ui.strong(tr("gui.user", "User"));
+            ui.strong(tr("130", "Password"));
+            ui.strong(tr("199", "State"));
+            ui.label("");
+            ui.end_row();
+            for (i, p) in draft.exit_proxies.iter_mut().enumerate() {
+                ui.checkbox(&mut p.active, "");
+                ui.add(egui::TextEdit::singleline(&mut p.host).desired_width(170.0));
+                ui.add(egui::DragValue::new(&mut p.port).range(1..=65535));
+                ui.add(egui::TextEdit::singleline(&mut p.user).desired_width(90.0));
+                ui.add(egui::TextEdit::singleline(&mut p.password).password(true).desired_width(90.0));
+                let key = format!("{}:{}:{}", p.host.trim_start_matches('[').trim_end_matches(']').to_lowercase(), p.port, p.user);
+                ui.label(checks.get(&key).cloned().unwrap_or_else(|| "-".into()));
+                if ui.small_button("✖").clicked() {
+                    remove = Some(i);
+                }
+                ui.end_row();
+            }
+        });
+        if let Some(i) = remove {
+            draft.exit_proxies.remove(i);
+        }
+        ui.horizontal(|ui| {
+            if ui.button(tr("gui.exit_proxy.add", "+ Proxy")).clicked() {
+                draft.exit_proxies.push(ExitProxySettings { active: true, ..ExitProxySettings::default() });
+            }
+            if ui.button(tr("gui.exit_proxy.check", "Check through Tor")).clicked() {
+                commands.push(crate::view_model::AppCommand::CheckExitProxies);
+            }
+        });
+    });
+}

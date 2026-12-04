@@ -1,0 +1,116 @@
+//! Main.dfm panel layout and LastPlace/ViewState ownership.
+
+pub mod options;
+pub mod panels;
+pub mod relays;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    i18n_shim::tr,
+    widgets::grid::{GridRow, GridState},
+};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Panel {
+    Options,
+    Log,
+    #[default]
+    Status,
+    Circuits,
+    Relays,
+}
+
+impl Panel {
+    pub const ALL: [Self; 5] = [
+        Self::Options,
+        Self::Log,
+        Self::Status,
+        Self::Circuits,
+        Self::Relays,
+    ];
+    pub fn label(self) -> String {
+        match self {
+            Self::Options => tr("107", "Options"),
+            Self::Log => tr("108", "Log"),
+            Self::Status => tr("282", "Status"),
+            Self::Circuits => tr("327", "Circuits"),
+            Self::Relays => tr("323", "Relays"),
+        }
+    }
+    pub fn glyph(self) -> &'static str {
+        match self {
+            Self::Options => "⚙",
+            Self::Log => "☷",
+            Self::Status => "↕",
+            Self::Circuits => "⇄",
+            Self::Relays => "☰",
+        }
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GridView {
+    pub state: GridState,
+    #[serde(skip)]
+    pub rows: Vec<GridRow>,
+    #[serde(skip)]
+    pub revision: u64,
+}
+
+impl GridView {
+    pub fn replace(&mut self, rows: Vec<GridRow>, revision: u64) {
+        self.rows = rows;
+        self.revision = revision;
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RelaysViewState {
+    pub relays: GridView,
+    pub countries: GridView,
+    pub show_countries: bool,
+    pub filter: crate::view_model::RelaysFilterView,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CircuitsViewState {
+    pub circuits: GridView,
+    pub path: GridView,
+    pub streams: GridView,
+    pub details: GridView,
+    /// Path/streams/stream-info rows of every circuit; the panel shows the selected one.
+    #[serde(skip)]
+    pub by_circuit: std::collections::HashMap<String, CircuitDetail>,
+    #[serde(skip)]
+    pub shown: Option<(String, u64)>,
+}
+
+/// `ShowCircuitInfo`/`ShowStreams`/`ShowStreamsInfo` rows for one circuit.
+#[derive(Clone, Debug, Default)]
+pub struct CircuitDetail {
+    pub path: Vec<crate::widgets::grid::GridRow>,
+    pub streams: Vec<crate::widgets::grid::GridRow>,
+    pub info: Vec<crate::widgets::grid::GridRow>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StatusViewState {
+    pub graph: crate::widgets::traffic::TrafficGraph,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ViewState {
+    pub panel: Panel,
+    pub options: options::OptionsViewState,
+    pub status: StatusViewState,
+    pub relays: RelaysViewState,
+    pub circuits: CircuitsViewState,
+    #[serde(skip)]
+    pub log: crate::widgets::log_view::LogView,
+}

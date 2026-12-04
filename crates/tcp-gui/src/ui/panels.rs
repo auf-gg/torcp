@@ -1,0 +1,210 @@
+//! Main.dfm paStatus/paCircuits/paRouters grids and traffic counters.
+
+use egui::Ui;
+
+use crate::{
+    i18n_shim::tr,
+    view_model::{AppCommand, ClientStatus},
+    widgets::{
+        grid::{DataGrid, DataType, GridColumn},
+        traffic::{TrafficGraph, bytes},
+    },
+};
+
+use super::{CircuitsViewState, GridView};
+
+pub(crate) fn columns(specs: &[(&str, &str, DataType, f32)]) -> Vec<GridColumn> {
+    specs
+        .iter()
+        .map(|(id, title, kind, width)| GridColumn::new(tr(id, title), *kind, *width))
+        .collect()
+}
+
+pub(crate) fn grid(
+    ui: &mut Ui,
+    id: &str,
+    view: &mut GridView,
+    columns: &[GridColumn],
+    commands: &mut Vec<AppCommand>,
+    circuit: bool,
+) {
+    DataGrid {
+        id,
+        columns,
+        rows: &view.rows,
+        revision: view.revision,
+        multi_select: true,
+    }
+    .show(ui, &mut view.state, |ui, row| {
+        if ui.button(tr("228", "Copy")).clicked() {
+            ui.ctx().copy_text(
+                row.cells
+                    .iter()
+                    .map(|c| c.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\t"),
+            );
+            ui.close();
+        }
+        if circuit && ui.button(tr("524", "Close circuit")).clicked() {
+            commands.push(AppCommand::CloseCircuit(row.id.clone()));
+            ui.close();
+        }
+    });
+}
+
+pub fn status(
+    ui: &mut Ui,
+    graph: &mut TrafficGraph,
+    samples: &[tcp_core::model::SpeedSample],
+    status: &ClientStatus,
+) {
+    ui.horizontal_top(|ui| {
+        ui.vertical(|ui| {
+            ui.set_width(160.0);
+            let last = samples.last().copied().unwrap_or_default();
+            for (label, down, up) in [
+                (
+                    tr("211", "Speed"),
+                    format!("{}/s", bytes(last.down.into())),
+                    format!("{}/s", bytes(last.up.into())),
+                ),
+                (
+                    tr("229", "Total per session"),
+                    bytes(status.received),
+                    bytes(status.sent),
+                ),
+            ] {
+                ui.group(|ui| {
+                    ui.set_min_width(145.0);
+                    ui.strong(label);
+                    ui.label(format!("↓ {down}"));
+                    ui.label(format!("↑ {up}"));
+                });
+                ui.add_space(8.0);
+            }
+        });
+        ui.vertical(|ui| {
+            ui.set_width(ui.available_width());
+            ui.strong(tr("220", "Speed graph"));
+            graph.show(ui, samples);
+        });
+    });
+    ui.separator();
+    ui.group(|ui| {
+        ui.set_width(ui.available_width() - 16.0);
+        ui.strong(tr("222", "Information"));
+        egui::Grid::new("client-info")
+            .num_columns(2)
+            .spacing([40.0, 8.0])
+            .show(ui, |ui| {
+                ui.label(format!(
+                    "{}: {}",
+                    tr("223", "Client version"),
+                    status.version
+                ));
+                ui.label(format!("{}: {}", tr("224", "Profile"), status.profile));
+                ui.end_row();
+                let or_disabled = |s: &str| if s.is_empty() { tr("226", "Disabled") } else { s.to_owned() };
+                ui.label(format!("{}: {}", tr("225", "SOCKS proxy"), or_disabled(&status.socks)));
+                ui.label(format!("{}: {}", tr("593", "HTTP proxy"), or_disabled(&status.http)));
+                ui.end_row();
+                ui.label(format!("{}: {}", tr("709", "Exit chain"), or_disabled(&status.exit_chain)));
+                ui.end_row();
+            });
+    });
+}
+
+/// Shows the selected circuit's details (Delphi `sgCircuitsSelectCell` → `ShowCircuitInfo`).
+fn sync_selected_circuit(state: &mut CircuitsViewState) {
+    let selected = state
+        .circuits
+        .state
+        .focus
+        .clone()
+        .filter(|id| state.by_circuit.contains_key(id))
+        .or_else(|| state.circuits.state.selected.iter().next().cloned())
+        .or_else(|| state.circuits.rows.first().map(|r| r.id.clone()));
+    let key = selected.clone().map(|id| (id, state.circuits.revision));
+    if key == state.shown {
+        return;
+    }
+    state.shown = key;
+    let revision = state.circuits.revision;
+    let detail = selected.and_then(|id| state.by_circuit.get(&id).cloned()).unwrap_or_default();
+    state.path.replace(detail.path, revision);
+    state.streams.replace(detail.streams, revision);
+    state.details.replace(detail.info, revision);
+}
+
+pub fn circuits(ui: &mut Ui, state: &mut CircuitsViewState, commands: &mut Vec<AppCommand>) {
+    use DataType::*;
+    sync_selected_circuit(state);
+    ui.label(format!(
+        "{}: {}   {}: {}",
+        tr("327", "Circuits"),
+        state.circuits.rows.len(),
+        tr("528", "Streams"),
+        state.streams.rows.len()
+    ));
+    let height = ui.available_height();
+    let width = ui.available_width();
+    ui.horizontal_top(|ui| {
+        ui.allocate_ui(egui::vec2(width * 0.29, height), |ui| {
+            let cols = columns(&[
+                ("gui.col.id", "ID", Integer, 40.0),
+                ("gui.col.flags", "Flags", Flags, 70.0),
+                ("212", "↓ DL", Size, 75.0),
+                ("213", "↑ UL", Size, 75.0),
+                ("528", "Streams", Integer, 55.0),
+            ]);
+            grid(ui, "circuits", &mut state.circuits, &cols, commands, true);
+        });
+        ui.separator();
+        ui.vertical(|ui| {
+            ui.set_width((width * 0.68).max(100.0));
+            ui.allocate_ui(egui::vec2(ui.available_width(), height * 0.3), |ui| {
+                grid(
+                    ui,
+                    "circuit-path",
+                    &mut state.path,
+                    &super::relays::relay_columns()
+                        .into_iter()
+                        .enumerate()
+                        .filter_map(|(i, c)| matches!(i, 0 | 1 | 2 | 3 | 6).then_some(c))
+                        .collect::<Vec<_>>(),
+                    commands,
+                    false,
+                );
+            });
+            ui.add_space(6.0);
+            ui.allocate_ui(egui::vec2(ui.available_width(), height * 0.38), |ui| {
+                let cols = columns(&[
+                    ("330", "Target address", Text, 250.0),
+                    ("327", "Circuit", Integer, 60.0),
+                    ("212", "↓ DL", Size, 80.0),
+                    ("213", "↑ UL", Size, 80.0),
+                ]);
+                grid(ui, "streams", &mut state.streams, &cols, commands, false);
+            });
+            ui.add_space(6.0);
+            ui.allocate_ui(egui::vec2(ui.available_width(), height * 0.24), |ui| {
+                let cols = columns(&[
+                    ("544", "Source", Text, 130.0),
+                    ("545", "Destination", Text, 150.0),
+                    ("151", "Type", Text, 90.0),
+                    ("212", "↓ DL", Size, 80.0),
+                    ("213", "↑ UL", Size, 80.0),
+                ]);
+                grid(
+                    ui,
+                    "stream-info",
+                    &mut state.details,
+                    &cols,
+                    commands,
+                    false,
+                );
+            });
+        });
+    });
+}

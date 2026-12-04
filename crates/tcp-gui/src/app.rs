@@ -1,0 +1,555 @@
+//! Main.dfm shell, Decrease/Increase/UpdateFormSize, MINIMIZE_ON_* and event dispatch.
+
+use std::{collections::VecDeque, sync::mpsc, time::Duration};
+
+use egui::{Context, ViewportCommand, WindowLevel, vec2};
+use serde::{Deserialize, Serialize};
+use tcp_core::model::SpeedSample;
+
+use crate::{
+    demo::DemoSource,
+    i18n_shim::tr,
+    theme::Theme,
+    tray::Tray,
+    ui::{Panel, ViewState, panels},
+    view_model::{
+        AppCommand, AppEvent, ClientStatus, CommandSink, ConnectionState, EventSink, GridKind,
+        event_channel,
+    },
+    widgets::helpers::{ellipsis_label, split_button},
+};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum MinimizeOn {
+    None = 0,
+    All = 1,
+    #[default]
+    Close = 2,
+    Startup = 3,
+}
+
+impl MinimizeOn {
+    pub fn on_close(self) -> bool {
+        matches!(self, Self::All | Self::Close)
+    }
+    pub fn on_startup(self) -> bool {
+        matches!(self, Self::All | Self::Startup)
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowState {
+    pub compact: bool,
+    pub stay_on_top: bool,
+    pub minimize_on: MinimizeOn,
+    pub minimize_to_tray: bool,
+    /// Persistence hook; compact and expanded modes keep independent desktop positions.
+    pub positions: [Option<[f32; 2]>; 2],
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Persisted {
+    window: WindowState,
+    theme: Theme,
+    views: ViewState,
+}
+
+pub struct App {
+    pub views: ViewState,
+    pub window: WindowState,
+    pub status: ClientStatus,
+    pub theme: Theme,
+    pub samples: VecDeque<SpeedSample>,
+    pub notice: Option<String>,
+    events: mpsc::Receiver<AppEvent>,
+    sink: EventSink,
+    commands: Vec<AppCommand>,
+    command_sink: Option<Box<dyn CommandSink>>,
+    demo: Option<DemoSource>,
+    tray: Option<Tray>,
+    tray_ready: bool,
+    visible: bool,
+    exiting: bool,
+    startup: bool,
+    /// Own the runtime here when adapters start tasks; no GUI work belongs on it.
+    _runtime: Option<tokio::runtime::Runtime>,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>, demo: bool) -> Self {
+        let saved = cc
+            .storage
+            .and_then(|storage| eframe::get_value::<Persisted>(storage, "tcp-gui"))
+            .unwrap_or_default();
+        let mut app = Self::with_context(&cc.egui_ctx, demo);
+        app.views = saved.views;
+        app.window = saved.window;
+        app.theme = saved.theme;
+        app.theme.apply(&cc.egui_ctx);
+        app.tray = Some(Tray::new(app.sink.clone()));
+        app.drain_events(&cc.egui_ctx);
+        app.resize(&cc.egui_ctx);
+        cc.egui_ctx
+            .send_viewport_cmd(ViewportCommand::WindowLevel(if app.window.stay_on_top {
+                WindowLevel::AlwaysOnTop
+            } else {
+                WindowLevel::Normal
+            }));
+        app
+    }
+
+    /// Also usable by offscreen egui harnesses. Does not create windows or GTK objects.
+    pub fn with_context(ctx: &Context, demo: bool) -> Self {
+        let repaint = ctx.clone();
+        let (sink, events) = event_channel(std::sync::Arc::new(move || repaint.request_repaint()));
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build();
+        let (runtime, notice) = match runtime {
+            Ok(runtime) => (Some(runtime), None),
+            Err(error) => (
+                None,
+                Some(format!("{}: {error}", tr("247", "Runtime error"))),
+            ),
+        };
+        Self {
+            views: ViewState::default(),
+            window: WindowState::default(),
+            status: ClientStatus::default(),
+            theme: Theme::default(),
+            samples: VecDeque::new(),
+            notice,
+            events,
+            sink: sink.clone(),
+            commands: Vec::new(),
+            command_sink: None,
+            demo: demo.then(|| DemoSource::new(sink)),
+            tray: None,
+            tray_ready: false,
+            visible: true,
+            exiting: false,
+            startup: true,
+            _runtime: runtime,
+        }
+    }
+
+    /// Data lanes supply one asynchronous command adapter and clone the event sink.
+    pub fn attach_runtime(&mut self, commands: Box<dyn CommandSink>) -> EventSink {
+        self.command_sink = Some(commands);
+        self.sink.clone()
+    }
+
+    /// Profile name and settings-driven options panel draft.
+    pub fn set_profile(&mut self, paths: &tcp_core::paths::Paths, settings: &tcp_core::settings::Settings) {
+        self.status.profile = paths.profile.clone();
+        self.views.options.load(settings);
+        self.commands.push(AppCommand::RelaysFilter(self.views.relays.filter.clone()));
+    }
+
+    pub fn event_sink(&self) -> EventSink {
+        self.sink.clone()
+    }
+
+    /// Handle of the runtime owned by the app (absent only if tokio failed to start).
+    pub fn runtime_handle(&self) -> Option<tokio::runtime::Handle> {
+        self._runtime.as_ref().map(|r| r.handle().clone())
+    }
+
+    pub fn drain_events(&mut self, ctx: &Context) {
+        // Bound work per frame so a busy runtime cannot starve input and painting.
+        let mut drained = 0;
+        for _ in 0..8192 {
+            let Ok(event) = self.events.try_recv() else {
+                break;
+            };
+            drained += 1;
+            match event {
+                AppEvent::Status(status) => {
+                    if let Some(tray) = &self.tray {
+                        tray.update(status.state);
+                    }
+                    self.status = status;
+                }
+                AppEvent::Rows {
+                    kind,
+                    revision,
+                    rows,
+                } => {
+                    let view = match kind {
+                        GridKind::Relays => &mut self.views.relays.relays,
+                        GridKind::Countries => &mut self.views.relays.countries,
+                        GridKind::Circuits => &mut self.views.circuits.circuits,
+                        GridKind::CircuitInfo => &mut self.views.circuits.path,
+                        GridKind::Streams => &mut self.views.circuits.streams,
+                        GridKind::StreamInfo => &mut self.views.circuits.details,
+                    };
+                    view.replace(rows, revision);
+                }
+                AppEvent::CircuitDetails(details) => {
+                    self.views.circuits.by_circuit = details;
+                    self.views.circuits.shown = None;
+                }
+                AppEvent::Traffic(sample) => {
+                    self.samples.push_back(sample);
+                    while self.samples.len() > 86_400 {
+                        self.samples.pop_front();
+                    }
+                }
+                AppEvent::Log(line) => self.views.log.append(line),
+                AppEvent::TrayReady(ready) => {
+                    self.tray_ready = ready;
+                    if ready {
+                        if let Some(tray) = &self.tray {
+                            tray.update(self.status.state);
+                        }
+                        if self.startup && self.window.minimize_on.on_startup() {
+                            self.set_visible(ctx, false);
+                        }
+                    }
+                    self.startup = false;
+                }
+                AppEvent::Command(command) => self.commands.push(command),
+                AppEvent::ExitProxyCheck { key, text } => {
+                    self.views.options.exit_checks.insert(key, text);
+                }
+                AppEvent::SettingsChanged(settings) => {
+                    let had_changes = self.views.options.changed();
+                    self.views.options.applied = (*settings).clone();
+                    if !had_changes {
+                        self.views.options.draft = *settings;
+                    }
+                }
+                AppEvent::Error(error) => self.notice = Some(error),
+            }
+        }
+        if drained == 8192 {
+            ctx.request_repaint();
+        }
+    }
+
+    fn dispatch(&mut self, ctx: &Context) {
+        for command in std::mem::take(&mut self.commands) {
+            match command {
+                AppCommand::ToggleVisible => self.set_visible(ctx, !self.visible),
+                AppCommand::ShowPanel(panel) => {
+                    self.views.panel = panel;
+                    if self.window.compact {
+                        self.window.compact = false;
+                        self.resize(ctx);
+                    }
+                    self.set_visible(ctx, true);
+                }
+                AppCommand::Exit => {
+                    self.exiting = true;
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                }
+                command => {
+                    if let Some(demo) = &mut self.demo {
+                        demo.command(command);
+                    } else if let Some(sink) = &self.command_sink {
+                        sink.send(command);
+                    } else {
+                        self.notice = Some(tr(
+                            "gui.runtime.stub",
+                            "Runtime not connected yet. Use --demo to preview the interface.",
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    fn set_visible(&mut self, ctx: &Context, visible: bool) {
+        // Never hide an application the user cannot restore.
+        if !visible && !self.tray_ready {
+            return;
+        }
+        self.visible = visible;
+        ctx.send_viewport_cmd(ViewportCommand::Visible(visible));
+        if visible {
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+        }
+    }
+
+    fn resize(&self, ctx: &Context) {
+        ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(if self.window.compact {
+            vec2(335.0, 100.0)
+        } else {
+            vec2(760.0, 560.0)
+        }));
+        ctx.send_viewport_cmd(ViewportCommand::InnerSize(if self.window.compact {
+            vec2(380.0, 112.0)
+        } else {
+            vec2(950.0, 680.0)
+        }));
+        if let Some([x, y]) = self.window.positions[usize::from(!self.window.compact)] {
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(egui::pos2(x, y)));
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui) {
+        egui::Frame::central_panel(ui.style()).show(ui, |ui| {
+            ui.set_min_size(ui.available_size());
+            self.header(ui);
+            if !self.window.compact {
+                ui.separator();
+                if let Some(notice) = &self.notice {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(ui.visuals().warn_fg_color, notice);
+                    });
+                }
+                if self.demo.is_some() {
+                    ui.small(tr("gui.demo.banner", "DEMO · Synthetic data only. No Tor process or network connection is active."));
+                }
+                match self.views.panel {
+                    Panel::Options => self.views.options.show(ui, &mut self.commands),
+                    Panel::Log => self.views.log.show(ui),
+                    Panel::Status => panels::status(ui, &mut self.views.status.graph, self.samples.make_contiguous(), &self.status),
+                    Panel::Circuits => panels::circuits(ui, &mut self.views.circuits, &mut self.commands),
+                    Panel::Relays => crate::ui::relays::relays(ui, &mut self.views.relays, &mut self.commands),
+                }
+            }
+        });
+        self.dispatch(ui.ctx());
+    }
+
+    fn header(&mut self, ui: &mut egui::Ui) {
+        let running = self.status.state == ConnectionState::Running;
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(running, |ui| {
+                if split_button(ui, &format!("⇄ {}", tr("103", "Change circuit")), |ui| {
+                    if ui.button(tr("103", "Change circuit")).clicked() {
+                        self.commands.push(AppCommand::ChangeCircuit);
+                        ui.close();
+                    }
+                }) { self.commands.push(AppCommand::ChangeCircuit); }
+            });
+            ui.vertical(|ui| {
+                let ip = if running { self.status.exit_ip.clone() } else { tr("109", "Not received") };
+                let country = if running { self.status.country.clone() } else { tr("110", "Not defined") };
+                ellipsis_label(ui, format!("{}: {ip}", tr("113", "IP address")));
+                ellipsis_label(ui, format!("{}: {country}", tr("114", "Country")));
+            });
+            if !self.window.compact {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.menu_button("☰", |ui| {
+                        self.theme.menu(ui);
+                        ui.separator();
+                        if ui.checkbox(&mut self.window.stay_on_top, tr("145", "Stay on top")).changed() {
+                            ui.ctx().send_viewport_cmd(ViewportCommand::WindowLevel(if self.window.stay_on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal }));
+                        }
+                        ui.add_enabled_ui(self.tray_ready, |ui| {
+                            ui.checkbox(&mut self.window.minimize_to_tray, tr("610", "Minimize to tray"));
+                            egui::ComboBox::from_id_salt("minimize-on").selected_text(tr("141", "Minimize on event")).show_ui(ui, |ui| {
+                                for (mode, text) in [(MinimizeOn::None, "Disabled"), (MinimizeOn::All, "All events"), (MinimizeOn::Close, "Close window"), (MinimizeOn::Startup, "Startup")] {
+                                    ui.selectable_value(&mut self.window.minimize_on, mode, tr("142", text));
+                                }
+                            });
+                            if ui.button(tr("gui.hide", "Hide to tray")).clicked() { self.commands.push(AppCommand::ToggleVisible); ui.close(); }
+                        });
+                        if !self.tray_ready { ui.small(tr("gui.tray.unavailable", "Tray unavailable — minimizing and closing keep normal desktop behavior.")); }
+                        ui.separator();
+                        if ui.button(tr("319", "Exit")).clicked() { self.commands.push(AppCommand::Exit); }
+                    });
+                    ellipsis_label(ui, format!("Tor {} · {}", self.status.version, self.status.profile));
+                });
+            }
+        });
+        if let ConnectionState::Connecting(percent) = self.status.state {
+            ui.add(
+                egui::ProgressBar::new(percent as f32 / 100.0)
+                    .text(format!("{} {percent}%", tr("101", "Starting…"))),
+            );
+        }
+        ui.horizontal(|ui| {
+            let (id, caption) = match self.status.state {
+                ConnectionState::Stopped => ("100", "▶ Start"),
+                _ => ("102", "■ Stop"),
+            };
+            if ui
+                .add_sized(
+                    [if self.window.compact { 92.0 } else { 125.0 }, 30.0],
+                    egui::Button::new(tr(id, caption)),
+                )
+                .clicked()
+            {
+                self.commands
+                    .push(if self.status.state == ConnectionState::Stopped {
+                        AppCommand::Start
+                    } else {
+                        AppCommand::Stop
+                    });
+            }
+            let panel_width = ((ui.available_width() - 90.0) / 5.0).clamp(70.0, 130.0);
+            for panel in Panel::ALL {
+                let label = if self.window.compact {
+                    panel.glyph().to_owned()
+                } else {
+                    format!("{} {}", panel.glyph(), panel.label())
+                };
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 1.0;
+                    let response = ui.add_sized(
+                        [
+                            if self.window.compact {
+                                30.0
+                            } else {
+                                panel_width - 24.0
+                            },
+                            30.0,
+                        ],
+                        egui::Button::new(label)
+                            .selected(!self.window.compact && self.views.panel == panel),
+                    );
+                    if response.clicked() {
+                        self.commands.push(AppCommand::ShowPanel(panel));
+                    }
+                    response
+                        .on_hover_text(panel.label())
+                        .context_menu(|ui| self.panel_menu(ui, panel));
+                    if !self.window.compact {
+                        ui.menu_button("▾", |ui| self.panel_menu(ui, panel));
+                    }
+                });
+            }
+            if ui
+                .button(if self.window.compact { "↗" } else { "↙" })
+                .on_hover_text(tr("328", "Compact mode"))
+                .clicked()
+            {
+                self.window.compact = !self.window.compact;
+                self.resize(ui.ctx());
+            }
+        });
+    }
+
+    fn panel_menu(&mut self, ui: &mut egui::Ui, panel: Panel) {
+        if ui.button(panel.label()).clicked() {
+            self.commands.push(AppCommand::ShowPanel(panel));
+            ui.close();
+        }
+        match panel {
+            Panel::Relays => {
+                ui.checkbox(
+                    &mut self.views.relays.relays.state.scroll_top_on_sort,
+                    tr("160", "Scroll to top on sort"),
+                );
+                ui.checkbox(
+                    &mut self.views.relays.show_countries,
+                    tr("526", "Country filter"),
+                );
+            }
+            Panel::Log => {
+                ui.checkbox(&mut self.views.log.autoscroll, tr("294", "Autoscroll"));
+                ui.checkbox(&mut self.views.log.word_wrap, tr("300", "Word wrap"));
+            }
+            Panel::Status => {
+                ui.checkbox(&mut self.views.status.graph.download, tr("212", "Download"));
+                ui.checkbox(&mut self.views.status.graph.upload, tr("213", "Upload"));
+            }
+            Panel::Options => {
+                if ui.button(tr("116", "Cancel changes")).clicked() {
+                    self.views.options.draft = self.views.options.applied.clone();
+                }
+            }
+            Panel::Circuits => {
+                ui.checkbox(
+                    &mut self.views.circuits.circuits.state.scroll_top_on_sort,
+                    tr("160", "Scroll to top on sort"),
+                );
+            }
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        if let Some(demo) = &mut self.demo {
+            demo.tick();
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        self.drain_events(ctx);
+        self.dispatch(ctx);
+        let (close, minimized, outer) = ctx.input(|i| {
+            (
+                i.viewport().close_requested(),
+                i.viewport().minimized.unwrap_or(false),
+                i.viewport().outer_rect,
+            )
+        });
+        if let Some(rect) = outer {
+            self.window.positions[usize::from(!self.window.compact)] =
+                Some([rect.left(), rect.top()]);
+        }
+        if !self.exiting && close && self.tray_ready && self.window.minimize_on.on_close() {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.set_visible(ctx, false);
+        }
+        if minimized && self.window.minimize_to_tray && self.tray_ready && self.visible {
+            self.set_visible(ctx, false);
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.show(ui);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // Stop tor gracefully and persist settings before the runtime is dropped.
+        if let Some(sink) = &self.command_sink {
+            sink.shutdown(Duration::from_secs(8));
+        }
+        if let Some(runtime) = self._runtime.take() {
+            runtime.shutdown_timeout(Duration::from_secs(2));
+        }
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        let saved = Persisted {
+            window: std::mem::take(&mut self.window),
+            theme: std::mem::take(&mut self.theme),
+            views: std::mem::take(&mut self.views),
+        };
+        eframe::set_value(storage, "tcp-gui", &saved);
+        self.window = saved.window;
+        self.theme = saved.theme;
+        self.views = saved.views;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn minimize_rules_match_delphi() {
+        assert!(!MinimizeOn::None.on_close() && !MinimizeOn::None.on_startup());
+        assert!(MinimizeOn::All.on_close() && MinimizeOn::All.on_startup());
+        assert!(MinimizeOn::Close.on_close() && !MinimizeOn::Close.on_startup());
+        assert!(!MinimizeOn::Startup.on_close() && MinimizeOn::Startup.on_startup());
+    }
+
+    #[test]
+    fn cannot_hide_without_working_tray() {
+        let ctx = Context::default();
+        let mut app = App::with_context(&ctx, false);
+        app.set_visible(&ctx, false);
+        assert!(app.visible);
+    }
+
+    #[test]
+    fn draining_a_full_frame_does_not_discard_the_next_event() {
+        let ctx = Context::default();
+        let mut app = App::with_context(&ctx, false);
+        for i in 0..8193 {
+            assert!(app.sink.send(AppEvent::Error(i.to_string())));
+        }
+        app.drain_events(&ctx);
+        assert_eq!(app.notice.as_deref(), Some("8191"));
+        app.drain_events(&ctx);
+        assert_eq!(app.notice.as_deref(), Some("8192"));
+    }
+}

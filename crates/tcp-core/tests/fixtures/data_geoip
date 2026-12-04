@@ -1,0 +1,4 @@
+# Tor geoip: inclusive integer IPv4 ranges (intentionally unsorted).
+167772416,167772671,US
+167772160,167772415,DE
+4294967295,4294967295,??

@@ -1,0 +1,26 @@
+network-status-version 3 microdesc
+vote-status consensus
+valid-after 2026-12-04 00:00:00
+server-versions 0.4.8.20,0.4.9.1
+r Alpha AAAAAAAAAAAAAAAAAAAAAAAAAAA 2026-12-03 23:00:00 10.0.0.1 9001 0
+a [2001:db8::1]:9002
+m AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+s Fast Guard Exit Stable V2Dir HSDir
+v Tor 0.4.8.20
+pr Cons=1-2 Conflux=1 Link=1-5
+w Bandwidth=20480 Unmeasured=1
+p accept 80,443
+r Beta ERERERERERERERERERERERERERE 2026-12-03 23:00:00 10.0.1.1 443 0
+m BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB
+s Exit BadExit MiddleOnly Fast
+v Tor 0.4.7.1
+pr Cons=1-2 Link=1-5
+w Bandwidth=10240
+r Gamma IiIiIiIiIiIiIiIiIiIiIiIiIiI 2026-12-03 23:00:00 10.1.0.1 80 0
+s Authority Fast Stable V2Dir
+v Tor 0.4.9.1
+w Bandwidth=40960
+r Truncated MzMzMzMzMzMzMzMzMzMzMzMzMzM 2026-12-03 23:00:00 10.2.0.1 9001 0
+s Guard
+directory-footer
+bandwidth-weights Wbd=0

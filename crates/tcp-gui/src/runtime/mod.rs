@@ -1,0 +1,1082 @@
+//! The runtime controller: the non-UI half of `TTcp` — `StartTor`, `StopTor`,
+//! `RestartTor`, `ControlPortConnect`, `TReadPipeThread.UpdateLog`, `tmTrafficTimer`,
+//! `UpdateConnectProgress`, `LoadConsensus`/`LoadDescriptors`, `ShowRouters`,
+//! `ShowCircuits`, `SendDataThroughProxy` (exit IP/country) and `ApplyOptions`
+//! persistence. One tokio task owns all state; the GUI talks to it through
+//! [`AppCommand`]s and receives [`AppEvent`]s.
+
+mod rows;
+
+use std::fs::{File, OpenOptions};
+use std::io::{BufReader, Write};
+use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use tokio::sync::{mpsc, oneshot, watch};
+
+use tcp_core::apply::{ApplyEnv, ApplyError, apply_settings};
+use tcp_core::geoip::GeoIpDb;
+use tcp_core::model::{SpeedSample, country_code};
+use tcp_core::paths::Paths;
+use tcp_core::routers::RouterDb;
+use tcp_core::settings::Settings;
+use tcp_core::torrc::{ConfigError, ConfigFile, ConfigFlags};
+use tcp_tor::control::{
+    CircuitState, ClientStatus as TorClientStatus, ControlClient, ControlConfig, ControlError,
+    ControlHandle, ControlUpdates, CookieIdentity, Event as ControlEvent, InfoValue, TorEvent,
+    control_events,
+};
+use tcp_tor::exit_proxy::{
+    ExitProxyCheckState, ExitProxyEvent, ExitProxyHandle, ExitProxyInfo, exit_proxy_key,
+};
+use tcp_tor::net::{CheckProxy, NetEvent, NetHandle};
+use tcp_tor::process::{LogSeverity, ProcessEvent, TorHandle, TorLaunch, TorProcess};
+
+use crate::i18n_shim::tr;
+use crate::view_model::{
+    AppCommand, AppEvent, ClientStatus, CommandSink, ConnectionState, EventSink, GridKind,
+};
+use crate::widgets::log_view::{LogLevel, LogLine};
+
+/// The GUI-side handle: implements [`CommandSink`] by queueing into the controller task.
+pub struct Runtime {
+    tx: mpsc::UnboundedSender<Message>,
+}
+
+enum Message {
+    Command(AppCommand),
+    Shutdown(std::sync::mpsc::Sender<()>),
+}
+
+impl CommandSink for Runtime {
+    fn send(&self, command: AppCommand) {
+        let _ = self.tx.send(Message::Command(command));
+    }
+
+    fn shutdown(&self, timeout: Duration) {
+        let (ack, done) = std::sync::mpsc::channel();
+        if self.tx.send(Message::Shutdown(ack)).is_ok() {
+            let _ = done.recv_timeout(timeout);
+        }
+    }
+}
+
+/// Starts the controller on `handle`.
+pub fn start(handle: &tokio::runtime::Handle, sink: EventSink, paths: Paths, settings: Settings) -> Runtime {
+    let (tx, rx) = mpsc::unbounded_channel();
+    handle.spawn(async move {
+        let mut controller = Controller::new(sink, paths, settings);
+        controller.run(rx).await;
+    });
+    Runtime { tx }
+}
+
+type Connect = Result<(ControlHandle, mpsc::Receiver<ControlEvent>), ControlError>;
+type CacheLoad = Result<tcp_core::consensus::TorCache, String>;
+
+struct Controller {
+    sink: EventSink,
+    waker: tcp_tor::Waker,
+    paths: Paths,
+    settings: Settings,
+    status: ClientStatus,
+    tor: Option<TorHandle>,
+    process_rx: Option<mpsc::Receiver<ProcessEvent>>,
+    connect_rx: Option<oneshot::Receiver<Connect>>,
+    control: Option<ControlHandle>,
+    control_rx: Option<mpsc::Receiver<ControlEvent>>,
+    updates: Option<watch::Receiver<ControlUpdates>>,
+    previous_cookie: Option<CookieIdentity>,
+    net: NetHandle,
+    net_rx: mpsc::Receiver<NetEvent>,
+    circuits: CircuitState,
+    circuits_dirty: bool,
+    revision: u64,
+    db: RouterDb,
+    geoip: GeoIpDb,
+    geoip_rx: Option<oneshot::Receiver<GeoIpDb>>,
+    cache_rx: Option<oneshot::Receiver<CacheLoad>>,
+    relay_filter: tcp_core::routers::RelayFilter,
+    log_file: Option<File>,
+    stopping: bool,
+    tor_version: Option<String>,
+    last_bandwidth: Option<(u64, u64)>,
+    exit_proxy: Option<ExitProxyHandle>,
+    exit_rx: Option<mpsc::Receiver<ExitProxyEvent>>,
+}
+
+impl Controller {
+    fn new(sink: EventSink, paths: Paths, settings: Settings) -> Self {
+        let wake_sink = sink.clone();
+        let waker: tcp_tor::Waker = Arc::new(move || wake_sink.wake());
+        let (net, net_rx) = NetHandle::new(waker.clone());
+        let status = ClientStatus { profile: paths.profile.clone(), ..ClientStatus::default() };
+        Self {
+            sink,
+            waker,
+            paths,
+            settings,
+            status,
+            tor: None,
+            process_rx: None,
+            connect_rx: None,
+            control: None,
+            control_rx: None,
+            updates: None,
+            previous_cookie: None,
+            net,
+            net_rx,
+            circuits: CircuitState::new(),
+            circuits_dirty: false,
+            revision: 0,
+            db: RouterDb::default(),
+            geoip: GeoIpDb::default(),
+            geoip_rx: None,
+            cache_rx: None,
+            relay_filter: tcp_core::routers::RelayFilter::default(),
+            log_file: None,
+            stopping: false,
+            tor_version: None,
+            last_bandwidth: None,
+            exit_proxy: None,
+            exit_rx: None,
+        }
+    }
+
+    fn emit(&self, event: AppEvent) {
+        let _ = self.sink.send(event);
+    }
+
+    fn notice(&self, text: impl Into<String>) {
+        self.emit(AppEvent::Error(text.into()));
+    }
+
+    fn publish_status(&self) {
+        self.emit(AppEvent::Status(self.status.clone()));
+    }
+
+    async fn run(&mut self, mut commands: mpsc::UnboundedReceiver<Message>) {
+        self.startup().await;
+        let mut tick = tokio::time::interval(Duration::from_millis(1000));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                message = commands.recv() => match message {
+                    Some(Message::Command(command)) => self.command(command).await,
+                    Some(Message::Shutdown(ack)) => {
+                        self.shutdown().await;
+                        let _ = ack.send(());
+                        return;
+                    }
+                    None => break,
+                },
+                Some(event) = recv_opt(&mut self.process_rx) => self.process_event(event).await,
+                Some(result) = once_opt(&mut self.connect_rx) => self.connected(result).await,
+                Some(event) = recv_opt(&mut self.control_rx) => self.control_event(event).await,
+                Some(()) = changed_opt(&mut self.updates) => self.updates_changed().await,
+                Some(event) = self.net_rx.recv() => self.net_event(event),
+                Some(event) = recv_opt(&mut self.exit_rx) => self.exit_proxy_event(event),
+                Some(db) = once_opt(&mut self.geoip_rx) => {
+                    self.geoip = db;
+                    self.db.refresh_geoip(&self.geoip);
+                    self.publish_relays();
+                }
+                Some(result) = once_opt(&mut self.cache_rx) => self.cache_loaded(result),
+                _ = tick.tick() => self.tick(),
+            }
+        }
+        self.shutdown().await;
+    }
+
+    // ---- startup / settings -------------------------------------------------------
+
+    async fn startup(&mut self) {
+        self.status.socks = self.socks_text();
+        self.status.http = self.http_text();
+        self.publish_status();
+        if let Err(e) = self.paths.create_directories() {
+            self.notice(format!("{}: {e}", tr("gui.err.dirs", "Cannot create profile directories")));
+        }
+        // GeoIP files load off the async workers (≈200k lines each).
+        let v4 = self.paths.find_geoip("geoip");
+        let v6 = self.paths.find_geoip("geoip6");
+        let (tx, rx) = oneshot::channel();
+        self.geoip_rx = Some(rx);
+        let waker = self.waker.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut db = GeoIpDb::default();
+            if let Some(p) = v4.and_then(|p| File::open(p).ok()) {
+                let _ = db.load_ipv4(BufReader::new(p));
+            }
+            if let Some(p) = v6.and_then(|p| File::open(p).ok()) {
+                let _ = db.load_ipv6(BufReader::new(p));
+            }
+            let _ = tx.send(db);
+            waker();
+        });
+        if self.settings.main.use_network_cache {
+            let _ = self.db.load_network_cache(&self.paths.network_cache_file);
+        }
+        self.load_node_lists();
+        if self.settings.routers.load_cached_routers_on_startup {
+            self.load_tor_cache();
+        }
+        if let Some(exe) = self.paths.find_tor() {
+            let info = tcp_tor::process::resolve_tor_version(
+                &exe,
+                Some(&self.paths.tor_state_file),
+                &self.settings.main.tor_file_id,
+                Duration::from_secs(10),
+            )
+            .await;
+            if info.version != "0.0.0.0" && !info.version.is_empty() {
+                self.status.version = info.version.clone();
+                self.tor_version = Some(info.version);
+            }
+            self.publish_status();
+        } else {
+            self.notice(tr("gui.err.no_tor", "tor executable not found (Tor folder next to the program or tor in PATH)"));
+        }
+        if self.settings.main.connect_on_startup {
+            self.start_tor().await;
+        }
+    }
+
+    fn socks_text(&self) -> String {
+        let n = &self.settings.network;
+        if n.use_socks || n.use_exit_chain { format!("{}:{}", n.socks_host, n.socks_port) } else { String::new() }
+    }
+
+    fn http_text(&self) -> String {
+        let n = &self.settings.network;
+        if n.use_http_tunnel { format!("{}:{}", n.http_tunnel_host, n.http_tunnel_port) } else { String::new() }
+    }
+
+    fn apply_env(&self) -> ApplyEnv {
+        ApplyEnv {
+            paths: Some(self.paths.clone()),
+            tor_version: self.tor_version.clone(),
+            geoip_v4: self.paths.find_geoip("geoip"),
+            geoip_v6: self.paths.find_geoip("geoip6"),
+            tor_running: self.control.is_some(),
+            file_bridges: None,
+            favorite_guards: None,
+            tor_exe: self.paths.find_tor(),
+        }
+    }
+
+    /// `ApplyOptions` → torrc. Returns `false` (after telling the user) on failure.
+    fn write_torrc(&mut self) -> bool {
+        let path = self.paths.torrc_file.clone();
+        let mut torrc = match ConfigFile::load(&path) {
+            Ok(t) => t,
+            Err(ConfigError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                let mut t = ConfigFile::default();
+                t.file_name = Some(path.clone());
+                t
+            }
+            Err(e) => {
+                self.notice(format!("torrc: {e}"));
+                return false;
+            }
+        };
+        let env = self.apply_env();
+        match apply_settings(&self.settings, &mut torrc, &env) {
+            Ok(outcome) => {
+                self.settings.main.hashed_control_password = outcome.hashed_control_password;
+                for w in &outcome.warnings {
+                    self.notice(issue_text(w));
+                }
+            }
+            Err(ApplyError::Invalid(issues)) => {
+                let text = issues.iter().map(issue_text).collect::<Vec<_>>().join("; ");
+                self.notice(text);
+                return false;
+            }
+            Err(ApplyError::Config(e)) => {
+                self.notice(format!("torrc: {e}"));
+                return false;
+            }
+        }
+        if let Err(e) = torrc.save_to(&path, ConfigFlags::empty()) {
+            self.notice(format!("torrc: {e}"));
+            return false;
+        }
+        true
+    }
+
+    fn save_settings(&self) {
+        if let Err(e) = self.settings.save(&self.paths.settings_file) {
+            self.notice(format!("settings.toml: {e}"));
+        }
+    }
+
+    async fn apply_new_settings(&mut self, settings: Settings) {
+        self.settings = settings;
+        self.load_node_lists();
+        self.publish_relays();
+        self.status.socks = self.socks_text();
+        self.status.http = self.http_text();
+        if let Some(handle) = &self.exit_proxy {
+            handle.set_list(exit_proxy_list(&self.settings));
+        }
+        if self.write_torrc() {
+            self.save_settings();
+            if let Some(control) = &self.control
+                && let Err(e) = control.signal("RELOAD").await {
+                    self.notice(format!("SIGNAL RELOAD: {e}"));
+                }
+        }
+        self.publish_status();
+    }
+
+    /// Settings node lists → `RouterDb::nodes` / `country_filter` (`LoadNodesList`,
+    /// `LoadRoutersCountries`).
+    fn load_node_lists(&mut self) {
+        use tcp_core::model::{NodeTypes, country_id};
+        use tcp_core::routers::NodeEntry;
+        self.db.nodes.clear();
+        let r = &self.settings.routers;
+        for (list, kind) in [
+            (&r.entry_nodes, NodeTypes::ENTRY),
+            (&r.middle_nodes, NodeTypes::MIDDLE),
+            (&r.exit_nodes, NodeTypes::EXIT),
+            (&r.exclude_nodes, NodeTypes::EXCLUDE),
+        ] {
+            for token in list.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+                if let Ok(entry) = token.parse::<NodeEntry>() {
+                    *self.db.nodes.entry(entry).or_default() |= kind;
+                }
+            }
+        }
+        self.db.country_filter.clear();
+        let f = &self.settings.filter;
+        for (list, kind) in [
+            (&f.entry_nodes, NodeTypes::ENTRY),
+            (&f.middle_nodes, NodeTypes::MIDDLE),
+            (&f.exit_nodes, NodeTypes::EXIT),
+        ] {
+            for token in list.split(',') {
+                let code = token.trim().trim_start_matches('{').trim_end_matches('}');
+                if let Some(id) = country_id(code) {
+                    *self.db.country_filter.entry(id).or_default() |= kind;
+                }
+            }
+        }
+    }
+
+    /// `RouterDb::nodes` → settings strings (`SaveNodesList`).
+    fn store_node_lists(&mut self) {
+        use tcp_core::model::NodeTypes;
+        let mut lists: [Vec<String>; 4] = Default::default();
+        for (entry, kinds) in &self.db.nodes {
+            for (i, kind) in [NodeTypes::ENTRY, NodeTypes::MIDDLE, NodeTypes::EXIT, NodeTypes::EXCLUDE]
+                .into_iter()
+                .enumerate()
+            {
+                if kinds.contains(kind) {
+                    lists[i].push(entry.to_string());
+                }
+            }
+        }
+        for list in &mut lists {
+            list.sort();
+        }
+        let r = &mut self.settings.routers;
+        let [entry, middle, exit, exclude] = lists;
+        r.entry_nodes = entry.join(",");
+        r.middle_nodes = middle.join(",");
+        r.exit_nodes = exit.join(",");
+        r.exclude_nodes = exclude.join(",");
+    }
+
+    async fn node_action(&mut self, ids: Vec<String>, kind: tcp_core::model::NodeType, add: bool) {
+        use tcp_core::routers::{ConversionOptions, NodeEntry};
+        let conversion = ConversionOptions::default();
+        let entries: Vec<NodeEntry> = ids.into_iter().map(NodeEntry::Hash).collect();
+        if add {
+            let avoid = self.settings.routers.avoid_adding_incorrect_nodes;
+            for entry in entries {
+                self.db.add_node(entry, kind, conversion, avoid);
+            }
+        } else {
+            self.db.remove_nodes(&entries, kind, conversion);
+        }
+        self.store_node_lists();
+        // Turning a list on when the user puts relays into it (Delphi enables the list label).
+        let l = &mut self.settings.lists;
+        match kind {
+            tcp_core::model::NodeType::Entry if add => l.use_favorites_entry = 1,
+            tcp_core::model::NodeType::Middle if add => l.use_favorites_middle = 1,
+            tcp_core::model::NodeType::Exit if add => l.use_favorites_exit = 1,
+            tcp_core::model::NodeType::Exclude if add => l.use_exclude_nodes = 1,
+            _ => {}
+        }
+        let settings = self.settings.clone();
+        self.apply_new_settings(settings).await;
+        self.emit(AppEvent::SettingsChanged(Box::new(self.settings.clone())));
+    }
+
+    // ---- commands ----------------------------------------------------------------
+
+    async fn command(&mut self, command: AppCommand) {
+        match command {
+            AppCommand::Start => {
+                if self.tor.is_some() {
+                    self.stop_tor().await;
+                } else {
+                    self.start_tor().await;
+                }
+            }
+            AppCommand::Stop => self.stop_tor().await,
+            AppCommand::ChangeCircuit => {
+                if let Some(control) = self.control.clone() {
+                    match control.new_identity().await {
+                        Ok(_) => {
+                            self.status.exit_ip.clear();
+                            self.status.country.clear();
+                            self.publish_status();
+                            self.check_exit_soon();
+                        }
+                        Err(e) => self.notice(format!("NEWNYM: {e}")),
+                    }
+                }
+            }
+            AppCommand::CloseCircuit(id) => {
+                if let Some(control) = self.control.clone()
+                    && let Err(e) = control.close_circuit(&id, false).await {
+                        self.notice(format!("CLOSECIRCUIT {id}: {e}"));
+                    }
+            }
+            AppCommand::RefreshRelays => {
+                if self.tor.is_some() || self.settings.routers.load_cached_routers_on_startup {
+                    self.load_tor_cache();
+                } else {
+                    self.publish_relays();
+                }
+            }
+            AppCommand::RelaysFilter(view) => {
+                self.relay_filter = relay_filter(&view);
+                self.publish_relays();
+            }
+            AppCommand::NodeAction { ids, kind, add } => self.node_action(ids, kind, add).await,
+            AppCommand::CheckExitProxies => self.check_exit_proxies(),
+            AppCommand::ApplySettings(settings) => self.apply_new_settings(*settings).await,
+            AppCommand::ApplyOptions => {
+                let settings = self.settings.clone();
+                self.apply_new_settings(settings).await;
+            }
+            AppCommand::ToggleVisible | AppCommand::ShowPanel(_) | AppCommand::Exit => {}
+        }
+    }
+
+    // ---- tor lifecycle -------------------------------------------------------------
+
+    async fn start_tor(&mut self) {
+        if self.tor.is_some() {
+            return;
+        }
+        let Some(exe) = self.paths.find_tor() else {
+            self.notice(tr("gui.err.no_tor", "tor executable not found (Tor folder next to the program or tor in PATH)"));
+            return;
+        };
+        if !self.write_torrc() {
+            return;
+        }
+        self.open_log_file();
+        let (tx, rx) = mpsc::channel(256);
+        let mut launch = TorLaunch::new(exe, self.paths.torrc_file.clone());
+        launch.working_dir = Some(self.paths.user_dir.clone());
+        match TorProcess::start(launch, tx, self.waker.clone()).await {
+            Ok(handle) => {
+                let started = handle.started_at();
+                self.tor = Some(handle);
+                self.process_rx = Some(rx);
+                self.stopping = false;
+                self.status.state = ConnectionState::Connecting(0);
+                self.publish_status();
+                self.connect_control(started);
+            }
+            Err(e) => self.notice(format!("{}: {e}", tr("gui.err.start", "Cannot start tor"))),
+        }
+    }
+
+    fn connect_control(&mut self, started: SystemTime) {
+        let address = SocketAddr::from(([127, 0, 0, 1], self.settings.main.control_port as u16));
+        let mut config = match self.settings.main.auth_method {
+            tcp_core::settings::AuthMethod::Password if !self.settings.main.control_password.is_empty() => {
+                let mut c = ControlConfig::cookie(address, PathBuf::new());
+                c.authentication =
+                    tcp_tor::control::Authentication::Password(self.settings.main.control_password.clone());
+                c
+            }
+            _ => ControlConfig::cookie(address, self.paths.tor_data_dir.join("control_auth_cookie")),
+        };
+        config.events = control_events(
+            self.settings.server.server_mode != tcp_core::settings::ServerMode::Disabled,
+            self.settings.circuits.show_circuits_traffic,
+            self.settings.circuits.show_streams_traffic,
+        );
+        config.events.push("NEWCONSENSUS".into());
+        config.timeout = Duration::from_secs(60);
+        config.cookie_not_before = Some(started);
+        config.previous_cookie = self.previous_cookie.clone();
+        let (tx, rx) = oneshot::channel();
+        self.connect_rx = Some(rx);
+        let waker = self.waker.clone();
+        tokio::spawn(async move {
+            let result = ControlClient::connect(config, waker.clone()).await;
+            let _ = tx.send(result);
+            waker();
+        });
+    }
+
+    async fn connected(&mut self, result: Connect) {
+        match result {
+            Ok((control, events)) => {
+                if let Some(tor) = &self.tor {
+                    tor.set_connected(true);
+                }
+                self.previous_cookie = control.cookie_identity().cloned();
+                self.updates = Some(control.updates());
+                self.control_rx = Some(events);
+                if let Ok(values) = control.get_info(&["version"]).await {
+                    for v in values {
+                        if let InfoValue::Version(v) = v {
+                            self.status.version = v.split_whitespace().next().unwrap_or(&v).to_owned();
+                        }
+                    }
+                }
+                if let Ok(snapshot) = control.snapshot().await {
+                    self.circuits.replace_snapshot(&snapshot);
+                    self.circuits_dirty = true;
+                }
+                self.control = Some(control);
+                self.publish_status();
+            }
+            Err(e) => {
+                if !self.stopping {
+                    self.notice(format!("{}: {e}", tr("gui.err.control", "Control port connection failed")));
+                    self.stop_tor().await;
+                }
+            }
+        }
+    }
+
+    async fn stop_tor(&mut self) {
+        let Some(tor) = self.tor.take() else { return };
+        self.stopping = true;
+        let control = self.control.take();
+        let result = tor
+            .stop_graceful(|| async move {
+                match control {
+                    Some(c) => c.signal("HALT").await.is_ok(),
+                    None => false,
+                }
+            })
+            .await;
+        if let Err(e) = result {
+            self.notice(format!("tor: {e}"));
+        }
+        self.drain_process_logs(&tor);
+        self.after_stop();
+    }
+
+    fn after_stop(&mut self) {
+        if let Some(handle) = self.exit_proxy.take() {
+            tokio::spawn(async move { handle.shutdown().await });
+        }
+        self.exit_rx = None;
+        self.status.exit_chain.clear();
+        self.process_rx = None;
+        self.connect_rx = None;
+        self.control = None;
+        self.control_rx = None;
+        self.updates = None;
+        self.circuits.clear();
+        self.circuits_dirty = true;
+        self.last_bandwidth = None;
+        self.status.state = ConnectionState::Stopped;
+        self.status.exit_ip.clear();
+        self.status.country.clear();
+        self.publish_status();
+        self.publish_circuits();
+        if self.settings.main.use_network_cache {
+            let _ = self.db.save_network_cache(&self.paths.network_cache_file);
+        }
+    }
+
+    async fn shutdown(&mut self) {
+        self.stop_tor().await;
+        self.save_settings();
+    }
+
+    async fn process_event(&mut self, event: ProcessEvent) {
+        match event {
+            ProcessEvent::LogsAvailable => {
+                if let Some(tor) = self.tor.clone() {
+                    self.drain_process_logs(&tor);
+                }
+            }
+            ProcessEvent::ConfigError => {
+                self.notice(tr("236", "Error parsing torrc configuration file, see log for details"));
+            }
+            ProcessEvent::Exited(info) => {
+                if let Some(tor) = self.tor.take() {
+                    self.drain_process_logs(&tor);
+                }
+                if !self.stopping {
+                    self.notice(format!("{} ({:?})", tr("gui.err.exited", "tor exited"), info.reason));
+                }
+                self.after_stop();
+            }
+            ProcessEvent::Started { .. } => {}
+        }
+    }
+
+    // ---- logs ------------------------------------------------------------------------
+
+    fn open_log_file(&mut self) {
+        self.log_file = None;
+        if !self.settings.log.write_log_file {
+            return;
+        }
+        let name = chrono_like_date();
+        let path = self.paths.logs_dir.join(format!("{name}.log"));
+        if std::fs::create_dir_all(&self.paths.logs_dir).is_ok() {
+            self.log_file = OpenOptions::new().create(true).append(true).open(path).ok();
+        }
+    }
+
+    fn drain_process_logs(&mut self, tor: &TorHandle) {
+        let batch = tor.drain_logs();
+        for line in batch.lines {
+            self.log(line.severity, line.text, line.received);
+        }
+    }
+
+    fn log(&mut self, severity: LogSeverity, text: String, at: SystemTime) {
+        let level = match severity {
+            LogSeverity::Debug => LogLevel::Debug,
+            LogSeverity::Info => LogLevel::Info,
+            LogSeverity::Notice | LogSeverity::Unknown => LogLevel::Notice,
+            LogSeverity::Warn => LogLevel::Warn,
+            LogSeverity::Err => LogLevel::Error,
+        };
+        let time = clock_time(at);
+        let text = strip_tor_prefix(&text).to_owned();
+        if let Some(file) = &mut self.log_file {
+            let _ = writeln!(file, "{time} {text}");
+        }
+        // Bootstrap progress also arrives as log text before the control port is up.
+        if let Some(p) = text.find("Bootstrapped ").and_then(|i| {
+            text[i + 13..].split('%').next().and_then(|n| n.trim().parse::<u8>().ok())
+        }) {
+            self.bootstrap(p);
+        }
+        self.emit(AppEvent::Log(LogLine { time, level, text }));
+    }
+
+    // ---- control events ----------------------------------------------------------------
+
+    async fn control_event(&mut self, event: ControlEvent) {
+        match event {
+            ControlEvent::Tor(event) => {
+                match &event {
+                    TorEvent::StatusClient(TorClientStatus::Bootstrap { progress, .. }) => {
+                        self.bootstrap(*progress)
+                    }
+                    TorEvent::NewConsensus { .. } => self.load_tor_cache(),
+                    _ => {}
+                }
+                let changes = self.circuits.apply(&event);
+                if changes.circuits || changes.streams {
+                    self.circuits_dirty = true;
+                }
+                if let Some(exit) = changes.user_stream_exit {
+                    self.circuits.exit_circuit = Some(exit.circuit_id.clone());
+                    if let Some(fp) = exit.exit_fingerprint {
+                        self.show_exit(&fp);
+                    }
+                }
+                if changes.exit_circuit_closed {
+                    self.check_exit_soon();
+                }
+            }
+            ControlEvent::LogsAvailable => {
+                if let Some(control) = &self.control {
+                    let events = control.drain_logs();
+                    for e in events {
+                        if let TorEvent::Log { severity, message } = e {
+                            use tcp_tor::control::LogSeverity as S;
+                            let severity = match severity {
+                                S::Debug => LogSeverity::Debug,
+                                S::Info => LogSeverity::Info,
+                                S::Notice => LogSeverity::Notice,
+                                S::Warn => LogSeverity::Warn,
+                                S::Err => LogSeverity::Err,
+                            };
+                            self.log(severity, message, SystemTime::now());
+                        }
+                    }
+                }
+            }
+            ControlEvent::Disconnected(reason) => {
+                self.control = None;
+                self.control_rx = None;
+                self.updates = None;
+                if !self.stopping && self.tor.is_some() {
+                    self.notice(format!("{}: {reason}", tr("gui.err.control_lost", "Control connection lost")));
+                }
+            }
+            ControlEvent::Connected => {}
+        }
+    }
+
+    fn bootstrap(&mut self, progress: u8) {
+        if self.tor.is_none() {
+            return;
+        }
+        let next = if progress >= 100 { ConnectionState::Running } else { ConnectionState::Connecting(progress) };
+        if next == self.status.state {
+            return;
+        }
+        let became_running = next == ConnectionState::Running && self.status.state != ConnectionState::Running;
+        self.status.state = next;
+        self.publish_status();
+        if became_running {
+            self.load_tor_cache();
+            self.check_exit_soon();
+            if self.settings.network.use_exit_chain {
+                self.start_exit_chain_soon();
+            }
+        }
+    }
+
+    async fn updates_changed(&mut self) {
+        let Some(updates) = &mut self.updates else { return };
+        let snapshot = updates.borrow_and_update().clone();
+        if let Some(TorEvent::Bandwidth { read, written }) = snapshot.bandwidth {
+            self.emit(AppEvent::Traffic(SpeedSample {
+                down: read.min(u64::from(u32::MAX)) as u32,
+                up: written.min(u64::from(u32::MAX)) as u32,
+            }));
+            self.last_bandwidth = Some((read, written));
+        }
+        if let Some(TorEvent::StatusClient(TorClientStatus::Bootstrap { progress, .. })) = snapshot.bootstrap {
+            self.bootstrap(progress);
+        }
+        if (self.status.received, self.status.sent) != (snapshot.session_read, snapshot.session_written) {
+            self.status.received = snapshot.session_read;
+            self.status.sent = snapshot.session_written;
+            self.publish_status();
+        }
+        if snapshot.resync_needed
+            && let Some(control) = self.control.clone()
+                && let Ok(snapshot) = control.snapshot().await {
+                    self.circuits.replace_snapshot(&snapshot);
+                    self.circuits_dirty = true;
+                }
+    }
+
+    // ---- exit ip / country -------------------------------------------------------------
+
+    fn check_exit_soon(&self) {
+        let n = &self.settings.network;
+        let proxy = if n.use_socks || n.use_exit_chain {
+            Some(CheckProxy::Socks(SocketAddr::from(([127, 0, 0, 1], n.socks_port as u16))))
+        } else if n.use_http_tunnel {
+            Some(CheckProxy::HttpTunnel(SocketAddr::from(([127, 0, 0, 1], n.http_tunnel_port as u16))))
+        } else {
+            None
+        };
+        if let Some(proxy) = proxy {
+            let url = self.settings.user_overrides_check_url();
+            self.net.send_data_through_proxy(proxy, url);
+        }
+    }
+
+    fn show_exit(&mut self, fingerprint: &str) {
+        let Some(router) = self.db.routers.get(fingerprint) else { return };
+        let Some(ip) = router.ipv4.map(IpAddr::V4).or(router.ipv6.map(IpAddr::V6)) else { return };
+        let code = country_code(self.geoip.lookup(ip));
+        self.status.exit_ip = ip.to_string();
+        self.status.country = tr(code, code);
+        self.publish_status();
+    }
+
+    fn net_event(&mut self, event: NetEvent) {
+        if let NetEvent::CheckFinished(Err(e)) = event {
+            tracing::debug!("exit check failed: {e}");
+        }
+    }
+
+    // ---- exit chain (ExitProxy.pas / StartExitChain) ------------------------------------
+
+    fn exit_proxy_handle(&mut self) -> ExitProxyHandle {
+        if let Some(h) = &self.exit_proxy {
+            return h.clone();
+        }
+        let (tx, rx) = mpsc::channel(64);
+        let handle = ExitProxyHandle::new(tx, self.waker.clone(), tokio::runtime::Handle::current());
+        let n = &self.settings.network;
+        handle.set_tor_socks(&n.socks_host, n.socks_port as u16);
+        handle.set_list(exit_proxy_list(&self.settings));
+        self.exit_proxy = Some(handle.clone());
+        self.exit_rx = Some(rx);
+        handle
+    }
+
+    fn start_exit_chain_soon(&mut self) {
+        let handle = self.exit_proxy_handle();
+        let host = self.settings.network.exit_chain_host.clone();
+        let port = self.settings.network.exit_chain_port as u16;
+        let sink = self.sink.clone();
+        tokio::spawn(async move {
+            match handle.start_server(&host, port).await {
+                Ok(addr) => {
+                    let _ = sink.send(AppEvent::Error(format!(
+                        "{}: {addr}",
+                        tr("gui.exit_chain.started", "Exit chain started")
+                    )));
+                }
+                Err(e) => {
+                    let _ = sink.send(AppEvent::Error(format!("{}: {e}", tr("709", "Exit chain"))));
+                }
+            }
+        });
+        self.status.exit_chain = format!("{}:{}", self.settings.network.exit_chain_host, port);
+        self.publish_status();
+    }
+
+    fn check_exit_proxies(&mut self) {
+        if self.control.is_none() {
+            self.notice(tr("gui.err.not_running", "Start Tor first"));
+            return;
+        }
+        let handle = self.exit_proxy_handle();
+        let host = "check.torproject.org";
+        for info in exit_proxy_list(&self.settings) {
+            self.emit(AppEvent::ExitProxyCheck {
+                key: exit_proxy_key(&info),
+                text: tr("gui.exit_proxy.checking", "Checking…"),
+            });
+            handle.check(&info, host, 443);
+        }
+    }
+
+    fn exit_proxy_event(&mut self, event: ExitProxyEvent) {
+        let Some(handle) = &self.exit_proxy else { return };
+        let keys: Vec<String> = match event {
+            ExitProxyEvent::CheckChanged { key, .. } => vec![key],
+            ExitProxyEvent::Resync => exit_proxy_list(&self.settings).iter().map(exit_proxy_key).collect(),
+        };
+        for key in keys {
+            let Some(result) = handle.check_result(&key) else { continue };
+            let text = match result.state {
+                ExitProxyCheckState::None => "-".to_owned(),
+                ExitProxyCheckState::Checking => tr("gui.exit_proxy.checking", "Checking…"),
+                ExitProxyCheckState::Ok => match result.ping {
+                    tcp_core::model::Ping::Ms(ms) => format!("{} ({ms} {})", tr("gui.exit_proxy.ok", "OK"), tr("gui.ms", "ms")),
+                    _ => tr("gui.exit_proxy.ok", "OK"),
+                },
+                ExitProxyCheckState::Fail => format!("{}: {:?}", tr("gui.exit_proxy.fail", "Failed"), result.error),
+            };
+            self.emit(AppEvent::ExitProxyCheck { key, text });
+        }
+    }
+
+    // ---- relays ------------------------------------------------------------------------
+
+    fn load_tor_cache(&mut self) {
+        if self.cache_rx.is_some() {
+            return;
+        }
+        let dir = self.paths.tor_data_dir.clone();
+        let (tx, rx) = oneshot::channel();
+        self.cache_rx = Some(rx);
+        let waker = self.waker.clone();
+        tokio::task::spawn_blocking(move || {
+            let result = tcp_core::consensus::load_tor_cache(&dir).map_err(|e| e.to_string());
+            let _ = tx.send(result);
+            waker();
+        });
+    }
+
+    fn cache_loaded(&mut self, result: CacheLoad) {
+        match result {
+            Ok(cache) => {
+                if let Some(consensus) = cache.consensus {
+                    self.db.apply_consensus(consensus, &Default::default());
+                }
+                self.db.apply_descriptors(cache.descriptors, &[]);
+                self.db.refresh_geoip(&self.geoip);
+                self.publish_relays();
+                self.circuits_dirty = true;
+            }
+            Err(e) => tracing::warn!("tor cache: {e}"),
+        }
+    }
+
+    fn next_revision(&mut self) -> u64 {
+        self.revision += 1;
+        self.revision
+    }
+
+    fn publish_relays(&mut self) {
+        let revision = self.next_revision();
+        let rows = rows::relay_rows(&self.db, &self.geoip, &self.relay_filter);
+        self.emit(AppEvent::Rows { kind: GridKind::Relays, revision, rows });
+        let rows = rows::country_rows(&self.db, &self.geoip);
+        self.emit(AppEvent::Rows { kind: GridKind::Countries, revision, rows });
+    }
+
+    fn publish_circuits(&mut self) {
+        self.circuits_dirty = false;
+        let revision = self.next_revision();
+        let (rows, details) = rows::circuit_rows(
+            &self.circuits,
+            &self.db,
+            &self.geoip,
+            self.settings.circuits.hide_circuits_without_streams,
+        );
+        self.emit(AppEvent::CircuitDetails(details));
+        self.emit(AppEvent::Rows { kind: GridKind::Circuits, revision, rows });
+    }
+
+    fn tick(&mut self) {
+        if self.circuits_dirty {
+            self.publish_circuits();
+        }
+    }
+}
+
+fn exit_proxy_list(settings: &Settings) -> Vec<ExitProxyInfo> {
+    settings
+        .exit_proxies
+        .iter()
+        .filter(|p| !p.host.trim().is_empty())
+        .map(|p| ExitProxyInfo {
+            host: p.host.trim().trim_start_matches('[').trim_end_matches(']').to_owned(),
+            port: p.port.clamp(1, 65535) as u16,
+            user: p.user.clone(),
+            password: p.password.clone(),
+            active: p.active,
+        })
+        .collect()
+}
+
+/// Relays panel filter bar → `RelayFilter` (`SetRoutersFilter`).
+fn relay_filter(view: &crate::view_model::RelaysFilterView) -> tcp_core::routers::RelayFilter {
+    use tcp_core::model::RouterFlags;
+    use tcp_core::routers::{CountrySelection, QueryType, RelayFilter, UserQuery};
+    let mut filter = RelayFilter::default();
+    let mut flags = RouterFlags::empty();
+    for (on, flag) in [
+        (view.guard, RouterFlags::GUARD),
+        (view.exit, RouterFlags::EXIT),
+        (view.fast, RouterFlags::FAST),
+        (view.stable, RouterFlags::STABLE),
+        (view.hsdir, RouterFlags::HSDIR),
+    ] {
+        if on {
+            flags |= flag;
+        }
+    }
+    filter.types.flags = flags;
+    filter.types.alive = view.alive;
+    filter.types.reverse = view.reverse;
+    filter.country = match view.country.as_deref() {
+        None => CountrySelection::All,
+        Some("*") => CountrySelection::Filter,
+        Some(code) => tcp_core::model::country_id(code).map_or(CountrySelection::All, CountrySelection::Country),
+    };
+    filter.min_bandwidth = view.min_weight_mib.saturating_mul(1024);
+    if let Some(kind) = QueryType::from_id(view.query_type) {
+        filter.query = UserQuery::parse(kind, &view.query).ok().flatten();
+    }
+    filter.node_type = view.list;
+    filter
+}
+
+fn issue_text(issue: &tcp_core::apply::Issue) -> String {
+    let id = &issue.message_id;
+    let text = if id.chars().all(|c| c.is_ascii_digit()) {
+        tr(id, id)
+    } else {
+        let english = match id.as_str() {
+            "transport_handler_missing" => "Pluggable transport program not found",
+            "similar_ports" => "The same port is used more than once",
+            "invalid_port" => "Invalid port",
+            "proxy_address_required" => "Proxy address is required",
+            "invalid_bridge" => "Invalid bridge",
+            "no_bridges" => "No usable bridges in the list",
+            "invalid_hs_name" => "Invalid or duplicate hidden service name",
+            "hs_no_ports" => "Hidden service has no ports",
+            other => other,
+        };
+        tr(&format!("gui.issue.{id}"), english)
+    };
+    if issue.args.is_empty() { text } else { format!("{text} ({})", issue.args.join(", ")) }
+}
+
+/// Drops tor's own `Mon DD HH:MM:SS.mmm [severity] ` prefix: the panel shows its own
+/// time and level columns (Delphi `UpdateLog` does the same).
+fn strip_tor_prefix(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let looks_dated = bytes.len() > 20
+        && bytes[3] == b' '
+        && bytes[6] == b' '
+        && bytes[9] == b':'
+        && bytes[12] == b':';
+    if looks_dated
+        && let Some(end) = line.find("] ")
+            && line[..end].contains(" [") {
+                return &line[end + 2..];
+            }
+    line
+}
+
+fn clock_time(at: SystemTime) -> String {
+    chrono::DateTime::<chrono::Local>::from(at).format("%H:%M:%S").to_string()
+}
+
+fn chrono_like_date() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
+}
+
+async fn recv_opt<T>(rx: &mut Option<mpsc::Receiver<T>>) -> Option<T> {
+    match rx {
+        Some(rx) => rx.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn once_opt<T>(rx: &mut Option<oneshot::Receiver<T>>) -> Option<T> {
+    let Some(inner) = rx else { return std::future::pending().await };
+    let result = inner.await.ok();
+    *rx = None;
+    result
+}
+
+async fn changed_opt<T>(rx: &mut Option<watch::Receiver<T>>) -> Option<()> {
+    match rx {
+        Some(rx) => match rx.changed().await {
+            Ok(()) => Some(()),
+            Err(_) => std::future::pending().await,
+        },
+        None => std::future::pending().await,
+    }
+}
+
+trait SettingsExt {
+    fn user_overrides_check_url(&self) -> String;
+}
+
+impl SettingsExt for Settings {
+    fn user_overrides_check_url(&self) -> String {
+        "https://check.torproject.org".to_owned()
+    }
+}
