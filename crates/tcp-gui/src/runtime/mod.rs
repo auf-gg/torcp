@@ -557,6 +557,13 @@ impl Controller {
                     }
             }
             AppCommand::Extract { ids, format } => self.extract(&ids, format),
+            AppCommand::SaveUiSettings(main) => {
+                let m = &mut self.settings.main;
+                m.minimize_on_event = main.minimize_on_event;
+                m.minimize_to_tray = main.minimize_to_tray;
+                m.stay_on_top = main.stay_on_top;
+                self.save_settings();
+            }
             AppCommand::ResetTotals => {
                 let st = &mut self.settings.status;
                 st.total_dl = 0;

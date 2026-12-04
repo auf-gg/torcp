@@ -140,6 +140,8 @@ pub enum AppCommand {
     DestroyExitCircuits,
     /// `miResetTotalsCounter`.
     ResetTotals,
+    /// Interface-only `Main` settings changed outside the Options panel (window menu).
+    SaveUiSettings(Box<tcp_core::settings::MainSettings>),
     /// `InsertExtractMenu`/`ExtractDataClick`: copy relay data in a format.
     Extract {
         ids: Vec<String>,

@@ -18,6 +18,8 @@ cargo build --release
 
 Linux build dependencies for the tray icon: GTK 3 and libappindicator/ayatana
 development packages (`cargo build --no-default-features` builds without the tray).
+On Linux the tray is used only when a StatusNotifier host is running; otherwise the
+window is never hidden. `TCP_NO_TRAY=1` disables the tray at run time.
 
 ## Where things live
 

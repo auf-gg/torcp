@@ -145,6 +145,30 @@ mod enabled {
         }
     }
 
+    /// `org.kde.StatusNotifierWatcher` has an owner on the session bus (a tray host runs).
+    #[cfg(target_os = "linux")]
+    fn status_notifier_available() -> bool {
+        use gtk::gio;
+        use gtk::glib::{self, variant::ToVariant};
+        let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>) else {
+            return false;
+        };
+        bus.call_sync(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "NameHasOwner",
+            Some(&("org.kde.StatusNotifierWatcher",).to_variant()),
+            Some(glib::VariantTy::new("(b)").expect("valid type string")),
+            gio::DBusCallFlags::NONE,
+            1000,
+            None::<&gio::Cancellable>,
+        )
+        .ok()
+        .and_then(|reply| reply.get::<(bool,)>())
+        .is_some_and(|(owned,)| owned)
+    }
+
     #[cfg(target_os = "linux")]
     pub struct Tray {
         sender: std::sync::mpsc::Sender<ConnectionState>,
@@ -157,6 +181,12 @@ mod enabled {
             std::thread::spawn(move || {
                 if let Err(error) = gtk::init() {
                     let _ = sink.send(AppEvent::Error(format!("Tray unavailable: {error}")));
+                    let _ = sink.send(AppEvent::TrayReady(false));
+                    return;
+                }
+                // Without a StatusNotifier host the icon is invisible: never hide the
+                // window into a tray the user cannot see.
+                if !status_notifier_available() {
                     let _ = sink.send(AppEvent::TrayReady(false));
                     return;
                 }

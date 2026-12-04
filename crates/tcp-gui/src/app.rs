@@ -89,7 +89,12 @@ impl App {
         app.window = saved.window;
         app.theme = saved.theme;
         app.theme.apply(&cc.egui_ctx);
-        app.tray = Some(Tray::new(app.sink.clone()));
+        // TCP_NO_TRAY=1 disables the tray (tests, CI, headless compositors).
+        if std::env::var_os("TCP_NO_TRAY").is_some() {
+            let _ = app.sink.send(AppEvent::TrayReady(false));
+        } else {
+            app.tray = Some(Tray::new(app.sink.clone()));
+        }
         app.drain_events(&cc.egui_ctx);
         app.resize(&cc.egui_ctx);
         cc.egui_ctx
@@ -142,10 +147,52 @@ impl App {
         self.sink.clone()
     }
 
+    /// Window behaviour comes from the program settings (`MinimizeOnEvent`,
+    /// `MinimizeToTray`, `StayOnTop`).
+    fn sync_window_from_settings(&mut self, ctx: Option<&Context>) {
+        use tcp_core::settings::MinimizeOnEvent;
+        let m = &self.views.options.applied.main;
+        self.window.minimize_on = match m.minimize_on_event {
+            MinimizeOnEvent::Disabled => MinimizeOn::None,
+            MinimizeOnEvent::All => MinimizeOn::All,
+            MinimizeOnEvent::Close => MinimizeOn::Close,
+            MinimizeOnEvent::Startup => MinimizeOn::Startup,
+        };
+        self.window.minimize_to_tray = m.minimize_to_tray;
+        if self.window.stay_on_top != m.stay_on_top {
+            self.window.stay_on_top = m.stay_on_top;
+            if let Some(ctx) = ctx {
+                ctx.send_viewport_cmd(ViewportCommand::WindowLevel(if m.stay_on_top {
+                    WindowLevel::AlwaysOnTop
+                } else {
+                    WindowLevel::Normal
+                }));
+            }
+        }
+    }
+
+    /// Header menu changes → settings (saved by the runtime without touching torrc).
+    fn store_window_settings(&mut self) {
+        use tcp_core::settings::MinimizeOnEvent;
+        let event = match self.window.minimize_on {
+            MinimizeOn::None => MinimizeOnEvent::Disabled,
+            MinimizeOn::All => MinimizeOnEvent::All,
+            MinimizeOn::Close => MinimizeOnEvent::Close,
+            MinimizeOn::Startup => MinimizeOnEvent::Startup,
+        };
+        for main in [&mut self.views.options.applied.main, &mut self.views.options.draft.main] {
+            main.minimize_on_event = event;
+            main.minimize_to_tray = self.window.minimize_to_tray;
+            main.stay_on_top = self.window.stay_on_top;
+        }
+        self.commands.push(AppCommand::SaveUiSettings(Box::new(self.views.options.applied.main.clone())));
+    }
+
     /// Profile name and settings-driven options panel draft.
     pub fn set_profile(&mut self, paths: &tcp_core::paths::Paths, settings: &tcp_core::settings::Settings) {
         self.status.profile = paths.profile.clone();
         self.views.options.load(settings);
+        self.sync_window_from_settings(None);
         self.commands.push(AppCommand::RelaysFilter(self.views.relays.filter.clone()));
     }
 
@@ -226,6 +273,7 @@ impl App {
                     if !had_changes {
                         self.views.options.draft = *settings;
                     }
+                    self.sync_window_from_settings(Some(ctx));
                 }
                 AppEvent::Error(error) => self.notice = Some(error),
             }
@@ -246,6 +294,12 @@ impl App {
                         self.resize(ctx);
                     }
                     self.set_visible(ctx, true);
+                }
+                AppCommand::ApplySettings(settings) => {
+                    self.sync_window_from_settings(Some(ctx));
+                    if let Some(sink) = &self.command_sink {
+                        sink.send(AppCommand::ApplySettings(settings));
+                    }
                 }
                 AppCommand::Exit => {
                     self.exiting = true;
@@ -344,6 +398,7 @@ impl App {
                     ui.menu_button("☰", |ui| {
                         self.theme.menu(ui);
                         ui.separator();
+                        let before = (self.window.stay_on_top, self.window.minimize_to_tray, self.window.minimize_on);
                         if ui.checkbox(&mut self.window.stay_on_top, tr("145", "Stay on top")).changed() {
                             ui.ctx().send_viewport_cmd(ViewportCommand::WindowLevel(if self.window.stay_on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal }));
                         }
@@ -357,6 +412,9 @@ impl App {
                             if ui.button(tr("gui.hide", "Hide to tray")).clicked() { self.commands.push(AppCommand::ToggleVisible); ui.close(); }
                         });
                         if !self.tray_ready { ui.small(tr("gui.tray.unavailable", "Tray unavailable — minimizing and closing keep normal desktop behavior.")); }
+                        if before != (self.window.stay_on_top, self.window.minimize_to_tray, self.window.minimize_on) {
+                            self.store_window_settings();
+                        }
                         ui.separator();
                         if ui.button(tr("319", "Exit")).clicked() { self.commands.push(AppCommand::Exit); }
                     });
