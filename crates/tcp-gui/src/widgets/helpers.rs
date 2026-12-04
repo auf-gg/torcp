@@ -1,16 +1,6 @@
-//! Addons.TUpDown/TCheckBox/TComboBox reset semantics, split buttons and ellipsis hints.
+//! Addons.TUpDown/TCheckBox/TComboBox reset semantics and ellipsis hints.
 
 use egui::{Response, Ui};
-
-pub fn split_button(ui: &mut Ui, text: &str, menu: impl FnOnce(&mut Ui)) -> bool {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 1.0;
-        let clicked = ui.button(text).clicked();
-        ui.menu_button("▾", menu);
-        clicked
-    })
-    .inner
-}
 
 pub fn number_edit(
     ui: &mut Ui,

@@ -173,7 +173,63 @@ fn node_menu(ui: &mut Ui, ids: Vec<String>, commands: &mut Vec<AppCommand>) {
     }
 }
 
-pub fn relays(ui: &mut Ui, state: &mut RelaysViewState, commands: &mut Vec<AppCommand>) {
+/// `miStartScan`: scan purposes, the manual ping/reachability switches and stop.
+/// `selected` adds the port-only "Selected relays" item when not empty.
+pub(crate) fn scan_menu(
+    ui: &mut Ui,
+    scanner: &mut tcp_core::settings::ScannerSettings,
+    scanning: bool,
+    selected: &[String],
+    commands: &mut Vec<AppCommand>,
+) {
+    let ping = scanner.enable_ping_measure && scanner.manual_ping_measure;
+    let alive = scanner.enable_detect_alive_nodes && scanner.manual_detect_alive_nodes;
+    let scan_type = match (ping, alive) {
+        (true, true) => ScanType::Both,
+        (true, false) => ScanType::Ping,
+        (false, true) => ScanType::Alive,
+        (false, false) => ScanType::None,
+    };
+    let can_start = !scanning && scan_type != ScanType::None;
+    for (id, text, purpose) in [
+        ("489", "New nodes", ScanPurpose::New),
+        ("490", "Non-responding nodes", ScanPurpose::Failed),
+        ("491", "Cached bridges", ScanPurpose::Bridges),
+        ("602", "Guard nodes", ScanPurpose::Guards),
+        ("605", "Alive nodes", ScanPurpose::Alive),
+        ("492", "All nodes", ScanPurpose::All),
+    ] {
+        if ui.add_enabled(can_start, egui::Button::new(tr(id, text))).clicked() {
+            commands.push(AppCommand::Scan { scan_type, purpose, ids: Vec::new() });
+            ui.close();
+        }
+    }
+    if !selected.is_empty()
+        && ui.add_enabled(can_start, egui::Button::new(tr("gui.scan.selected", "Selected relays"))).clicked()
+    {
+        commands.push(AppCommand::Scan { scan_type, purpose: ScanPurpose::Selected, ids: selected.to_vec() });
+        ui.close();
+    }
+    ui.separator();
+    ui.add_enabled_ui(scanner.enable_ping_measure && !scanning, |ui| {
+        ui.checkbox(&mut scanner.manual_ping_measure, tr("493", "Measure ping"));
+    });
+    ui.add_enabled_ui(scanner.enable_detect_alive_nodes && !scanning, |ui| {
+        ui.checkbox(&mut scanner.manual_detect_alive_nodes, tr("494", "Check reachability"));
+    });
+    ui.separator();
+    if ui.add_enabled(scanning, egui::Button::new(tr("495", "Stop scanning"))).clicked() {
+        commands.push(AppCommand::StopScan);
+        ui.close();
+    }
+}
+
+pub fn relays(
+    ui: &mut Ui,
+    state: &mut RelaysViewState,
+    scanner: &mut tcp_core::settings::ScannerSettings,
+    commands: &mut Vec<AppCommand>,
+) {
     filter_bar(ui, &mut state.filter, commands);
     ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut state.show_countries, tr("526", "Country filter"));
@@ -184,35 +240,10 @@ pub fn relays(ui: &mut Ui, state: &mut RelaysViewState, commands: &mut Vec<AppCo
         ui.label(format!("{}: {}", tr("643", "Selected"), state.relays.state.selected.len()));
         ui.separator();
         let selected: Vec<String> = state.relays.state.selected.iter().cloned().collect();
-        ui.menu_button(tr("gui.scan", "Scan"), |ui| {
-            for (id, text, scan_type, purpose) in [
-                ("gui.scan.new", "New relays", ScanType::Both, ScanPurpose::New),
-                ("gui.scan.failed", "New and failed", ScanType::Both, ScanPurpose::NewAndFailed),
-                ("gui.scan.all", "All relays", ScanType::Both, ScanPurpose::All),
-                ("gui.scan.ping_all", "Ping of all relays", ScanType::Ping, ScanPurpose::All),
-                ("gui.scan.alive_all", "Availability of all relays", ScanType::Alive, ScanPurpose::All),
-                ("gui.scan.guards", "Guards", ScanType::Both, ScanPurpose::Guards),
-            ] {
-                if ui.button(tr(id, text)).clicked() {
-                    commands.push(AppCommand::Scan { scan_type, purpose, ids: Vec::new() });
-                    ui.close();
-                }
-            }
-            if ui
-                .add_enabled(!selected.is_empty(), egui::Button::new(tr("gui.scan.selected", "Selected relays")))
-                .clicked()
-            {
-                commands.push(AppCommand::Scan {
-                    scan_type: ScanType::Both,
-                    purpose: ScanPurpose::Selected,
-                    ids: selected.clone(),
-                });
-                ui.close();
-            }
+        let scanning = state.scan.is_some();
+        ui.menu_button(tr("488", "Start the network scanner"), |ui| {
+            scan_menu(ui, scanner, scanning, &selected, commands);
         });
-        if state.scan.is_some() && ui.button(tr("gui.scan.stop", "Stop scan")).clicked() {
-            commands.push(AppCommand::StopScan);
-        }
         if ui.button(tr("gui.autosel", "Auto-select nodes")).clicked() {
             commands.push(AppCommand::AutoSelect);
         }

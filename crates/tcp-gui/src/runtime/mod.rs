@@ -577,11 +577,15 @@ impl Controller {
                 log.scroll_bars = ui.log.scroll_bars;
                 log.separate_type = ui.log.separate_type;
                 log.write_log_file = ui.log.write_log_file;
+                self.settings.scanner.manual_ping_measure = ui.scanner.manual_ping_measure;
+                self.settings.scanner.manual_detect_alive_nodes = ui.scanner.manual_detect_alive_nodes;
+                self.settings.network.check_ip_proxy_type = ui.network.check_ip_proxy_type;
                 if reopen && self.tor.is_some() {
                     self.open_log_file();
                 }
                 self.save_settings();
             }
+            AppCommand::Maintenance(op) => self.maintenance(op).await,
             AppCommand::ResetTotals => {
                 let st = &mut self.settings.status;
                 st.total_dl = 0;
@@ -999,14 +1003,19 @@ impl Controller {
 
     // ---- exit ip / country -------------------------------------------------------------
 
+    /// `TSendHttpThread`: check the exit through tor's SOCKS or HTTP tunnel port, as
+    /// chosen by `CheckIpProxyType` (auto prefers SOCKS).
     fn check_exit_soon(&self) {
+        use tcp_core::settings::CheckIpProxyType;
         let n = &self.settings.network;
-        let proxy = if n.use_socks || n.use_exit_chain {
-            Some(CheckProxy::Socks(SocketAddr::from(([127, 0, 0, 1], n.socks_port as u16))))
-        } else if n.use_http_tunnel {
-            Some(CheckProxy::HttpTunnel(SocketAddr::from(([127, 0, 0, 1], n.http_tunnel_port as u16))))
-        } else {
-            None
+        let socks = (n.use_socks || n.use_exit_chain)
+            .then(|| CheckProxy::Socks(SocketAddr::new(local_host(&n.socks_host), n.socks_port as u16)));
+        let http = n
+            .use_http_tunnel
+            .then(|| CheckProxy::HttpTunnel(SocketAddr::new(local_host(&n.http_tunnel_host), n.http_tunnel_port as u16)));
+        let proxy = match n.check_ip_proxy_type {
+            CheckIpProxyType::Http => http.or(socks),
+            CheckIpProxyType::Auto | CheckIpProxyType::Socks => socks.or(http),
         };
         if let Some(proxy) = proxy {
             let url = self.settings.user_overrides_check_url();
@@ -1155,6 +1164,95 @@ impl Controller {
             note: format!("{}: {count}", tr("gui.extract.copied", "Copied to clipboard")),
             text,
         });
+    }
+
+    /// `miCacheOperations` and `SetResetGuards`.
+    async fn maintenance(&mut self, op: crate::view_model::Maintenance) {
+        use crate::view_model::Maintenance as M;
+        match op {
+            M::ClearDnsCache => {
+                if let Some(control) = &self.control
+                    && let Err(e) = control.signal("CLEARDNSCACHE").await
+                {
+                    self.notice(format!("SIGNAL CLEARDNSCACHE: {e}"));
+                }
+            }
+            M::ClearServerCache => {
+                if self.tor.is_some() {
+                    return;
+                }
+                let dir = &self.paths.tor_data_dir;
+                for name in crate::view_model::SERVER_CACHE_FILES {
+                    let _ = std::fs::remove_file(dir.join(name));
+                }
+                let _ = std::fs::remove_dir_all(dir.join("diff-cache"));
+            }
+            M::ClearPingCache | M::ClearAliveCache => {
+                let ping = op == M::ClearPingCache;
+                self.db.clear_scanner_cache(ping);
+                self.publish_relays();
+                let n = &self.settings.network;
+                if ping
+                    && n.use_bridges
+                    && n.use_bridges_limit
+                    && n.bridges_priority == tcp_core::settings::BridgesPriority::Ping
+                {
+                    self.reload_torrc().await;
+                }
+                self.save_network_cache_if_stopped();
+            }
+            M::ClearUnusedNetworkCache => {
+                let file = self.file_bridges();
+                let listed: Vec<(IpAddr, u16)> = tcp_core::apply::bridge_lines(&self.settings, file.as_deref())
+                    .iter()
+                    .filter_map(|line| tcp_core::bridge::parse_bridge(line).ok())
+                    .map(|b| (b.ip, b.port))
+                    .collect();
+                self.db.clear_unused_network_cache(&listed);
+                self.publish_relays();
+                if self.settings.main.use_network_cache {
+                    let _ = self.db.save_network_cache(&self.paths.network_cache_file);
+                }
+            }
+            M::ResetScannerSchedule => {
+                let s = &mut self.settings.scanner;
+                s.last_full_scan_date = 0;
+                s.last_partial_scan_date = 0;
+                s.last_partial_scans_counts = s.partial_scans_counts;
+                self.save_settings();
+            }
+            M::ResetGuards(kind) => {
+                // RestartTor(1): stop, edit the state file, start again.
+                let running = self.tor.is_some();
+                if running {
+                    self.stop_tor().await;
+                }
+                let state = self.paths.tor_data_dir.join("state");
+                match tcp_tor::control::reset_guards(&state, kind, true).await {
+                    Ok(count) => tracing::debug!("reset {count} guard records"),
+                    Err(e) => self.notice(format!("{}: {e}", tr("496", "Reset guard nodes"))),
+                }
+                if running {
+                    self.start_tor().await;
+                }
+            }
+        }
+    }
+
+    /// Rewrite torrc and let a running tor reload it.
+    async fn reload_torrc(&mut self) {
+        if self.write_torrc()
+            && let Some(control) = &self.control
+            && let Err(e) = control.signal("RELOAD").await
+        {
+            self.notice(format!("SIGNAL RELOAD: {e}"));
+        }
+    }
+
+    fn save_network_cache_if_stopped(&self) {
+        if self.tor.is_none() && self.settings.main.use_network_cache {
+            let _ = self.db.save_network_cache(&self.paths.network_cache_file);
+        }
     }
 
     // ---- exit chain (ExitProxy.pas / StartExitChain) ------------------------------------
@@ -1357,6 +1455,16 @@ impl tcp_tor::control::DirFetchPolicy for DirPolicy<'_> {
     fn is_reserved(&self, ip: &str) -> bool {
         ip.parse::<IpAddr>()
             .is_ok_and(|ip| tcp_core::net::ip_in_reserved_ranges(ip, tcp_core::model::IpRangeType::Doc))
+    }
+}
+
+/// Address to reach a listener bound to `host` (`GetHost`); wildcard binds and names
+/// fall back to the loopback address.
+fn local_host(host: &str) -> IpAddr {
+    match host.trim().trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>() {
+        Ok(ip) if !ip.is_unspecified() => ip,
+        Ok(IpAddr::V6(_)) => IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
+        _ => IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
     }
 }
 

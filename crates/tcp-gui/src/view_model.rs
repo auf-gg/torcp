@@ -142,6 +142,8 @@ pub enum AppCommand {
     DestroyExitCircuits,
     /// `miResetTotalsCounter`.
     ResetTotals,
+    /// `miCacheOperations` / `miResetGuards`, after the user confirmed it.
+    Maintenance(Maintenance),
     /// Interface-only settings changed outside the Options panel (window and panel
     /// menus); the runtime copies only those fields, never options that reach torrc.
     SaveUiSettings(Box<tcp_core::settings::Settings>),
@@ -224,3 +226,33 @@ pub fn event_channel(wake: Waker) -> (EventSink, mpsc::Receiver<AppEvent>) {
     let (sender, receiver) = mpsc::channel();
     (EventSink { sender, wake }, receiver)
 }
+
+/// Cache and state operations of the circuit menu (`mnChangeCircuit`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Maintenance {
+    /// `SIGNAL CLEARDNSCACHE`.
+    ClearDnsCache,
+    /// Delete tor's cached consensus and descriptors (tor stopped).
+    ClearServerCache,
+    ClearPingCache,
+    ClearAliveCache,
+    ClearUnusedNetworkCache,
+    ResetScannerSchedule,
+    /// Remove guard records from tor's state file (restarts a running tor).
+    ResetGuards(tcp_tor::control::GuardType),
+}
+
+/// Files of tor's directory cache removed by `miClearServerCacheClick`, plus the
+/// microdescriptor files tor uses by default.
+pub const SERVER_CACHE_FILES: &[&str] = &[
+    "cached-consensus",
+    "cached-consensus.tmp",
+    "cached-descriptors",
+    "cached-descriptors.new",
+    "cached-descriptors.tmp",
+    "cached-descriptors.new.tmp",
+    "cached-microdesc-consensus",
+    "cached-microdesc-consensus.tmp",
+    "cached-microdescs",
+    "cached-microdescs.new",
+];

@@ -16,7 +16,7 @@ use crate::{
         AppCommand, AppEvent, ClientStatus, CommandSink, ConnectionState, EventSink, GridKind,
         event_channel,
     },
-    widgets::helpers::{ellipsis_label, split_button},
+    widgets::helpers::ellipsis_label,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,8 +71,10 @@ pub struct App {
     demo: Option<DemoSource>,
     tray: Option<Tray>,
     tray_ready: bool,
-    /// Profile `logs` folder (`LogsDir`), for the log menu.
-    logs_dir: Option<std::path::PathBuf>,
+    /// Profile paths (logs folder, caches), for menus that open or check files.
+    paths: Option<tcp_core::paths::Paths>,
+    /// `CheckOperationConfirmation`: message and the command to run on "Yes".
+    confirm: Option<(String, AppCommand)>,
     visible: bool,
     exiting: bool,
     startup: bool,
@@ -136,7 +138,8 @@ impl App {
             demo: demo.then(|| DemoSource::new(sink)),
             tray: None,
             tray_ready: false,
-            logs_dir: None,
+            paths: None,
+            confirm: None,
             visible: true,
             exiting: false,
             startup: true,
@@ -198,7 +201,7 @@ impl App {
     /// Profile name and settings-driven options panel draft.
     pub fn set_profile(&mut self, paths: &tcp_core::paths::Paths, settings: &tcp_core::settings::Settings) {
         self.status.profile = paths.profile.clone();
-        self.logs_dir = Some(paths.logs_dir.clone());
+        self.paths = Some(paths.clone());
         self.views.options.load(settings);
         self.sync_window_from_settings(None);
         self.commands.push(AppCommand::RelaysFilter(self.views.relays.filter.clone()));
@@ -379,23 +382,31 @@ impl App {
                     Panel::Log => self.log_panel(ui),
                     Panel::Status => panels::status(ui, &mut self.views.status.graph, self.samples.make_contiguous(), &self.status),
                     Panel::Circuits => panels::circuits(ui, &mut self.views.circuits, &mut self.commands),
-                    Panel::Relays => crate::ui::relays::relays(ui, &mut self.views.relays, &mut self.commands),
+                    Panel::Relays => {
+                        let before = self.views.options.applied.scanner.clone();
+                        let mut scanner = before.clone();
+                        crate::ui::relays::relays(ui, &mut self.views.relays, &mut scanner, &mut self.commands);
+                        if scanner != before {
+                            self.store_ui(|s| s.scanner = scanner.clone(), false);
+                        }
+                    }
                 }
             }
         });
+        self.confirm_dialog(ui.ctx());
         self.dispatch(ui.ctx());
     }
 
     fn header(&mut self, ui: &mut egui::Ui) {
         let running = self.status.state == ConnectionState::Running;
         ui.horizontal(|ui| {
-            ui.add_enabled_ui(running, |ui| {
-                if split_button(ui, &format!("⇄ {}", tr("103", "Change circuit")), |ui| {
-                    if ui.button(tr("103", "Change circuit")).clicked() {
-                        self.commands.push(AppCommand::ChangeCircuit);
-                        ui.close();
-                    }
-                }) { self.commands.push(AppCommand::ChangeCircuit); }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 1.0;
+                let caption = format!("⇄ {}", tr("103", "Change circuit")).replace(['\r', '\n'], " ");
+                if ui.add_enabled(running, egui::Button::new(caption)).clicked() {
+                    self.commands.push(AppCommand::ChangeCircuit);
+                }
+                ui.menu_button("▾", |ui| self.circuit_menu(ui));
             });
             ui.vertical(|ui| {
                 let ip = if running { self.status.exit_ip.clone() } else { tr("109", "Not received") };
@@ -500,6 +511,126 @@ impl App {
         });
     }
 
+    /// `mnChangeCircuit`: cache operations, the network scanner, guard reset and the proxy
+    /// used to check the exit address.
+    fn circuit_menu(&mut self, ui: &mut egui::Ui) {
+        use crate::view_model::Maintenance as M;
+        use tcp_core::settings::CheckIpProxyType;
+        use tcp_tor::control::GuardType;
+        let state = self.status.state;
+        let running = state == ConnectionState::Running;
+        let stopped = state == ConnectionState::Stopped;
+        let not_starting = !matches!(state, ConnectionState::Connecting(_));
+        let scanning = self.views.relays.scan.is_some();
+        let scan_state = not_starting && !scanning;
+        let paths = self.paths.clone();
+        let exists = |f: &dyn Fn(&tcp_core::paths::Paths) -> bool| paths.as_ref().is_some_and(f);
+        let network_cache = exists(&|p| p.network_cache_file.exists());
+        let server_cache = exists(&|p| {
+            p.tor_data_dir.join("diff-cache").is_dir()
+                || crate::view_model::SERVER_CACHE_FILES.iter().any(|f| p.tor_data_dir.join(f).exists())
+        });
+        if ui.add_enabled(running, egui::Button::new(tr("103", "Change circuit").replace(['\r', '\n'], " "))).clicked() {
+            self.commands.push(AppCommand::ChangeCircuit);
+            ui.close();
+        }
+        ui.separator();
+        ui.add_enabled_ui(not_starting, |ui| {
+            ui.menu_button(tr("478", "Cache operations"), |ui| {
+                let items: [(&str, &str, M, bool); 6] = [
+                    ("283", "Clear DNS Cache", M::ClearDnsCache, running),
+                    ("480", "Clear server cache", M::ClearServerCache, stopped && server_cache),
+                    ("483", "Clear ping requests cache", M::ClearPingCache, scan_state && network_cache),
+                    ("484", "Clear node reachability cache", M::ClearAliveCache, scan_state && network_cache),
+                    ("485", "Clear unused network cache", M::ClearUnusedNetworkCache, scan_state && network_cache),
+                    ("486", "Reset nodes scan schedule", M::ResetScannerSchedule, scan_state),
+                ];
+                for (i, (id, text, op, enabled)) in items.into_iter().enumerate() {
+                    if i == 2 || i == 5 {
+                        ui.separator();
+                    }
+                    let caption = tr(id, text);
+                    if ui.add_enabled(enabled, egui::Button::new(caption.clone())).clicked() {
+                        self.ask(&caption, AppCommand::Maintenance(op));
+                        ui.close();
+                    }
+                }
+            });
+            ui.menu_button(tr("488", "Start the network scanner"), |ui| {
+                let before = self.views.options.applied.scanner.clone();
+                let mut scanner = before.clone();
+                crate::ui::relays::scan_menu(ui, &mut scanner, scanning, &[], &mut self.commands);
+                if scanner != before {
+                    self.store_ui(|s| s.scanner = scanner.clone(), false);
+                }
+            });
+            ui.menu_button(tr("496", "Reset guard nodes"), |ui| {
+                for (id, text, kind) in [
+                    ("497", "All guard nodes", GuardType::All),
+                    ("498", "Bridge nodes", GuardType::Bridges),
+                    ("499", "Selected entry nodes", GuardType::Restricted),
+                    ("500", "Default entry nodes", GuardType::Default),
+                ] {
+                    if ui.button(tr(id, text)).clicked() {
+                        let restart = if running { format!("{}. ", tr("164", "This operation requires restarting Tor")) } else { String::new() };
+                        let text = tcp_core::i18n::format_placeholders(&tr("346", "Frequent change of guard nodes can help attackers to detect you. %sDo you want to continue?"), &[&restart]);
+                        self.confirm = Some((text, AppCommand::Maintenance(M::ResetGuards(kind))));
+                        ui.close();
+                    }
+                }
+            });
+            ui.menu_button(tr("597", "Proxy to check IP address"), |ui| {
+                let n = &self.views.options.applied.network;
+                let socks = n.use_socks || n.use_exit_chain;
+                let http = n.use_http_tunnel;
+                let mut choice = n.check_ip_proxy_type;
+                ui.radio_value(&mut choice, CheckIpProxyType::Auto, tr("598", "Auto"));
+                ui.add_enabled_ui(socks, |ui| ui.radio_value(&mut choice, CheckIpProxyType::Socks, tr("225", "SOCKS proxy")));
+                ui.add_enabled_ui(http, |ui| ui.radio_value(&mut choice, CheckIpProxyType::Http, tr("593", "HTTP proxy")));
+                if choice != n.check_ip_proxy_type {
+                    self.store_ui(|s| s.network.check_ip_proxy_type = choice, false);
+                }
+            });
+        });
+    }
+
+    /// `CheckOperationConfirmation`: "Do you really want to …? It cannot be undone."
+    fn ask(&mut self, operation: &str, command: AppCommand) {
+        let text = tcp_core::i18n::format_placeholders(
+            &tr("405", "Do you really want to: \"%s\"?\n\nThe selected action cannot be undone!"),
+            &[&operation],
+        );
+        self.confirm = Some((text, command));
+    }
+
+    fn confirm_dialog(&mut self, ctx: &Context) {
+        let Some((text, _)) = &self.confirm else { return };
+        let text = text.replace("\r\n", "\n");
+        let mut answer = None;
+        let modal = egui::Modal::new(egui::Id::unique("confirm")).show(ctx, |ui| {
+            ui.set_max_width(420.0);
+            ui.label(text);
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button(tr("gui.yes", "Yes")).clicked() {
+                    answer = Some(true);
+                }
+                if ui.button(tr("gui.no", "No")).clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+        if modal.should_close() && answer.is_none() {
+            answer = Some(false);
+        }
+        if let Some(yes) = answer
+            && let Some((_, command)) = self.confirm.take()
+            && yes
+        {
+            self.commands.push(command);
+        }
+    }
+
     /// `paLog`: the log with its toolbar (autoscroll, word wrap, lines limit, safe
     /// logging, log level).
     fn log_panel(&mut self, ui: &mut egui::Ui) {
@@ -569,7 +700,7 @@ impl App {
             });
         });
         ui.separator();
-        if let Some(dir) = self.logs_dir.clone() {
+        if let Some(dir) = self.paths.as_ref().map(|p| p.logs_dir.clone()) {
             if ui.button(tr("308", "Open log file")).clicked() {
                 let file = tcp_core::format::get_log_file_name(&dir, log.separate_type.delphi_index());
                 if let Err(e) = crate::shell::open_path(&file) {
@@ -594,8 +725,14 @@ impl App {
     /// go through a normal apply (torrc + reload, as Delphi's `SETCONF`); the rest is
     /// saved as interface settings.
     fn store_log_settings(&mut self, log: tcp_core::settings::LogSettings, torrc: bool) {
-        self.views.options.applied.log = log.clone();
-        self.views.options.draft.log = log;
+        self.store_ui(|s| s.log = log.clone(), torrc);
+    }
+
+    /// Applies `edit` to the applied settings and the Options draft, then saves it as
+    /// interface settings or, for tor options, through a normal apply.
+    fn store_ui(&mut self, edit: impl Fn(&mut tcp_core::settings::Settings), torrc: bool) {
+        edit(&mut self.views.options.applied);
+        edit(&mut self.views.options.draft);
         self.sync_window_from_settings(None);
         let settings = Box::new(self.views.options.applied.clone());
         self.commands.push(if torrc {

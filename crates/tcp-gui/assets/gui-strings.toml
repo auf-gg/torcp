@@ -641,33 +641,12 @@ de = "Laufzeitumgebung noch nicht verbunden. Mit --demo lässt sich die Oberflä
 es = "El entorno de ejecución aún no está conectado. Use --demo para ver la interfaz."
 zh = "运行时尚未连接。使用 --demo 预览界面。"
 
-["scan"]
-en = "Scan"
-ru = "Сканировать"
-de = "Scannen"
-es = "Escanear"
-zh = "扫描"
-
 ["scan.alive"]
 en = "Checking availability"
 ru = "Проверка доступности"
 de = "Erreichbarkeit wird geprüft"
 es = "Comprobando disponibilidad"
 zh = "正在检查可用性"
-
-["scan.alive_all"]
-en = "Availability of all relays"
-ru = "Доступность всех узлов"
-de = "Erreichbarkeit aller Relais"
-es = "Disponibilidad de todos los relays"
-zh = "所有中继的可用性"
-
-["scan.all"]
-en = "All relays"
-ru = "Все узлы"
-de = "Alle Relais"
-es = "Todos los relays"
-zh = "所有中继"
 
 ["scan.busy"]
 en = "A scan is already running or scanning is disabled"
@@ -683,27 +662,6 @@ de = "Scanner"
 es = "Escáner"
 zh = "扫描器"
 
-["scan.failed"]
-en = "New and failed"
-ru = "Новые и недоступные"
-de = "Neue und ausgefallene"
-es = "Nuevos y fallidos"
-zh = "新增和失败的"
-
-["scan.guards"]
-en = "Guards"
-ru = "Сторожевые узлы"
-de = "Guards"
-es = "Guards"
-zh = "守卫节点"
-
-["scan.new"]
-en = "New relays"
-ru = "Новые узлы"
-de = "Neue Relais"
-es = "Relays nuevos"
-zh = "新中继"
-
 ["scan.ping"]
 en = "Measuring ping"
 ru = "Измерение пинга"
@@ -711,26 +669,12 @@ de = "Ping wird gemessen"
 es = "Midiendo el ping"
 zh = "正在测量 Ping"
 
-["scan.ping_all"]
-en = "Ping of all relays"
-ru = "Пинг всех узлов"
-de = "Ping aller Relais"
-es = "Ping de todos los relays"
-zh = "所有中继的 Ping"
-
 ["scan.selected"]
 en = "Selected relays"
 ru = "Выбранные узлы"
 de = "Ausgewählte Relais"
 es = "Relays seleccionados"
 zh = "选定的中继"
-
-["scan.stop"]
-en = "Stop scan"
-ru = "Остановить сканирование"
-de = "Scan anhalten"
-es = "Detener el escaneo"
-zh = "停止扫描"
 
 ["search"]
 en = "Search…"
@@ -871,3 +815,17 @@ ru = "Масштаб"
 de = "Zoom"
 es = "Zoom"
 zh = "缩放"
+
+["yes"]
+en = "Yes"
+ru = "Да"
+de = "Ja"
+es = "Sí"
+zh = "是"
+
+["no"]
+en = "No"
+ru = "Нет"
+de = "Nein"
+es = "No"
+zh = "否"
