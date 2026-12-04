@@ -741,6 +741,12 @@ impl Controller {
                 c.circuits_show_flags_hint = u.circuits_show_flags_hint;
                 c.show_port_along_with_ip = u.show_port_along_with_ip;
                 c.update_interval = u.update_interval;
+                self.settings.status.current_traffic_period = ui.status.current_traffic_period;
+                if self.settings.status.enable_totals_counter != ui.status.enable_totals_counter {
+                    self.settings.status.enable_totals_counter = ui.status.enable_totals_counter;
+                    self.refresh_totals_status();
+                    self.publish_status();
+                }
                 if redraw {
                     self.circuits_dirty = true;
                 }

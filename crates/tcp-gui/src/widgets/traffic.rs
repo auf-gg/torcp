@@ -189,12 +189,15 @@ impl TrafficGraph {
     }
 }
 
-fn period_label(index: usize) -> String {
-    let seconds = PLOT_INTERVALS[index];
+/// `miPeriod*` captions: "5 minutes", "1 hour" in the current language.
+pub(crate) fn period_label(index: usize) -> String {
+    use tcp_core::i18n::TimeUnit;
+    let seconds = PLOT_INTERVALS[index] as i64;
+    let lang = tcp_core::i18n::current();
     if seconds < 3600 {
-        format!("{} min", seconds / 60)
+        lang.translate_time(seconds / 60, TimeUnit::Minute, false)
     } else {
-        format!("{} h", seconds / 3600)
+        lang.translate_time(seconds / 3600, TimeUnit::Hour, false)
     }
 }
 

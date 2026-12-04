@@ -57,6 +57,22 @@ struct Persisted {
     views: ViewState,
 }
 
+/// `miTrafficPeriod` items, in `PLOT_INTERVALS` order.
+const TRAFFIC_PERIODS: [tcp_core::settings::CurrentTrafficPeriod; 9] = {
+    use tcp_core::settings::CurrentTrafficPeriod as P;
+    [
+        P::Minute,
+        P::FiveMinutes,
+        P::FifteenMinutes,
+        P::ThirtyMinutes,
+        P::Hour,
+        P::ThreeHours,
+        P::SixHours,
+        P::TwelveHours,
+        P::Day,
+    ]
+};
+
 pub struct App {
     pub views: ViewState,
     pub window: WindowState,
@@ -169,6 +185,10 @@ impl App {
         let log = &self.views.options.applied.log;
         self.views.log.limit = if log.use_lines_limit { log.lines_limit.max(1) as usize } else { usize::MAX };
         self.views.log.autoscroll = log.auto_scroll;
+        let period = self.views.options.applied.status.current_traffic_period;
+        if let Some(index) = TRAFFIC_PERIODS.iter().position(|p| *p == period) {
+            self.views.status.graph.period = index;
+        }
         self.views.log.word_wrap = log.word_wrap;
         if self.window.stay_on_top != m.stay_on_top {
             self.window.stay_on_top = m.stay_on_top;
@@ -391,7 +411,13 @@ impl App {
                 match self.views.panel {
                     Panel::Options => self.views.options.show(ui, &mut self.commands),
                     Panel::Log => self.log_panel(ui),
-                    Panel::Status => panels::status(ui, &mut self.views.status.graph, self.samples.make_contiguous(), &self.status),
+                    Panel::Status => {
+                        let period = self.views.status.graph.period;
+                        panels::status(ui, &mut self.views.status.graph, self.samples.make_contiguous(), &self.status);
+                        if self.views.status.graph.period != period {
+                            self.store_traffic_period();
+                        }
+                    }
                     Panel::Circuits => {
                         let options = &self.views.options.applied.circuits;
                         panels::circuits(ui, &mut self.views.circuits, options, &mut self.commands);
@@ -614,6 +640,12 @@ impl App {
                 }
             });
         });
+    }
+
+    /// `SelectTrafficPeriod` → `Status/CurrentTrafficPeriod`.
+    fn store_traffic_period(&mut self) {
+        let period = TRAFFIC_PERIODS[self.views.status.graph.period.min(TRAFFIC_PERIODS.len() - 1)];
+        self.store_ui(|s| s.status.current_traffic_period = period, false);
     }
 
     /// `miCircuitOptions`: what the Circuits panel shows and how often it refreshes.
@@ -887,13 +919,30 @@ impl App {
             Panel::Relays => self.relays_menu(ui),
             Panel::Log => self.log_menu(ui),
             Panel::Status => {
-                ui.checkbox(&mut self.views.status.graph.download, tr("212", "Download"));
-                ui.checkbox(&mut self.views.status.graph.upload, tr("213", "Upload"));
-                ui.separator();
-                if ui.button(tr("487", "Reset traffic counter")).clicked() {
-                    self.commands.push(AppCommand::ResetTotals);
-                    ui.close();
+                let graph = &mut self.views.status.graph;
+                let period = graph.period;
+                ui.menu_button(tr("589", "Period"), |ui| {
+                    for i in 0..crate::widgets::traffic::PLOT_INTERVALS.len() {
+                        ui.radio_value(&mut graph.period, i, crate::widgets::traffic::period_label(i));
+                    }
+                });
+                ui.menu_button(tr("590", "Show Graphs"), |ui| {
+                    ui.checkbox(&mut graph.download, tr("212", "Download"));
+                    ui.checkbox(&mut graph.upload, tr("213", "Upload"));
+                });
+                if graph.period != period {
+                    self.store_traffic_period();
                 }
+                let mut enabled = self.views.options.applied.status.enable_totals_counter;
+                ui.menu_button(tr("612", "Traffic counter"), |ui| {
+                    if ui.checkbox(&mut enabled, tr("613", "Enable counting")).changed() {
+                        self.store_ui(|s| s.status.enable_totals_counter = enabled, false);
+                    }
+                    if ui.button(tr("487", "Reset traffic counter")).clicked() {
+                        self.commands.push(AppCommand::ResetTotals);
+                        ui.close();
+                    }
+                });
             }
             Panel::Options => {
                 if ui.button(tr("116", "Cancel changes")).clicked() {
