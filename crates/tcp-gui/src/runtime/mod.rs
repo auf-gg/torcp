@@ -115,6 +115,11 @@ struct Controller {
     relays_dirty: bool,
     auto_select_pending: bool,
     last_auto_scan: std::time::Instant,
+    /// Bridge lines written by the last apply (`SaveBridgesData`).
+    active_bridges: Vec<String>,
+    /// A bridge was marked dead by `CheckDirFetches`: re-apply bridges (`BridgesRecalculate`).
+    bridges_recalculate: bool,
+    last_bridges_apply: std::time::Instant,
 }
 
 impl Controller {
@@ -161,6 +166,9 @@ impl Controller {
             relays_dirty: false,
             auto_select_pending: false,
             last_auto_scan: std::time::Instant::now(),
+            active_bridges: Vec::new(),
+            bridges_recalculate: false,
+            last_bridges_apply: std::time::Instant::now(),
         }
     }
 
@@ -323,6 +331,7 @@ impl Controller {
         match apply_settings_with(&self.settings, &mut torrc, &env, Some(&self.db)) {
             Ok(outcome) => {
                 self.settings.main.hashed_control_password = outcome.hashed_control_password;
+                self.active_bridges = outcome.bridges;
                 for w in &outcome.warnings {
                     self.notice(issue_text(w));
                 }
@@ -744,6 +753,9 @@ impl Controller {
                 if changes.exit_circuit_closed {
                     self.check_exit_soon();
                 }
+                if let Some(stream) = changes.new_dir_fetch {
+                    self.check_dir_fetch(&stream);
+                }
             }
             ControlEvent::LogsAvailable => {
                 if let Some(control) = &self.control {
@@ -772,6 +784,34 @@ impl Controller {
                 }
             }
             ControlEvent::Connected => {}
+        }
+    }
+
+    /// `TControlThread.CheckDirFetches`: bridges that keep failing directory fetches are
+    /// marked dead so the next bridge recalculation drops them.
+    fn check_dir_fetch(&mut self, stream: &str) {
+        let n = &self.settings.network;
+        if !(n.use_bridges && n.exclude_unsuitable_bridges) {
+            return;
+        }
+        let policy = DirPolicy { settings: &self.settings, db: &self.db, bridges: &self.active_bridges };
+        match self.circuits.check_dir_fetch(stream, 0, &policy) {
+            tcp_tor::control::DirFetchOutcome::TransportBridgeDead { host, port } => {
+                self.mark_bridge(&host, port, tcp_core::model::PortState::Dead)
+            }
+            tcp_tor::control::DirFetchOutcome::Exhausted { host, port, reserved } => {
+                let state = if reserved { tcp_core::model::PortState::Fake } else { tcp_core::model::PortState::Dead };
+                self.mark_bridge(&host, port, state);
+            }
+            _ => {}
+        }
+    }
+
+    fn mark_bridge(&mut self, host: &str, port: u16, state: tcp_core::model::PortState) {
+        if let Ok(ip) = host.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>() {
+            self.db.set_port_state(ip, port, state);
+            self.bridges_recalculate = true;
+            self.log(LogSeverity::Notice, format!("{}: {host}:{port}", tr("gui.bridge.dead", "Bridge excluded after failed directory fetches")), SystemTime::now());
         }
     }
 
@@ -1001,10 +1041,50 @@ impl Controller {
             self.auto_select_pending = false;
             self.auto_select().await;
         }
+        if self.bridges_recalculate && self.last_bridges_apply.elapsed() >= Duration::from_secs(10) {
+            self.bridges_recalculate = false;
+            self.last_bridges_apply = std::time::Instant::now();
+            if self.write_torrc()
+                && let Some(control) = &self.control {
+                    let _ = control.signal("RELOAD").await;
+                }
+        }
         if self.last_auto_scan.elapsed() >= scan::AUTO_SCAN_CHECK {
             self.last_auto_scan = std::time::Instant::now();
             self.auto_scan_tick();
         }
+    }
+}
+
+/// Settings, relays and current bridges as seen by `CheckDirFetches`.
+struct DirPolicy<'a> {
+    settings: &'a Settings,
+    db: &'a RouterDb,
+    bridges: &'a [String],
+}
+
+impl tcp_tor::control::DirFetchPolicy for DirPolicy<'_> {
+    fn max_fails(&self) -> u32 {
+        self.settings.network.max_dir_fails.clamp(0, u32::MAX as i64) as u32
+    }
+
+    fn is_transport_bridge(&self, relay_hash: &str, bridge_key: &str) -> bool {
+        let is_relay = self
+            .db
+            .routers
+            .get(relay_hash)
+            .is_some_and(|r| r.flags.contains(tcp_core::model::RouterFlags::RELAY));
+        is_relay
+            && self.bridges.iter().any(|line| {
+                tcp_core::bridge::parse_bridge(line).is_ok_and(|b| {
+                    !b.transport.is_empty() && format!("{}|{}", b.ip, b.port) == bridge_key
+                })
+            })
+    }
+
+    fn is_reserved(&self, ip: &str) -> bool {
+        ip.parse::<IpAddr>()
+            .is_ok_and(|ip| tcp_core::net::ip_in_reserved_ranges(ip, tcp_core::model::IpRangeType::Doc))
     }
 }
 

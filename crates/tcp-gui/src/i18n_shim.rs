@@ -65,6 +65,7 @@ fn gui_ru(id: &str) -> Option<&'static str> {
         "copy_fingerprint" => "Копировать отпечаток",
         "exits" => "Выходы",
         "user" => "Логин",
+        "bridge.dead" => "Мост исключён после неудачных загрузок каталога",
         "transports" => "Подключаемые транспорты",
         "transports.names" => "Транспорты",
         "transports.handler" => "Обработчик",
