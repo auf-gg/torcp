@@ -556,6 +556,7 @@ impl Controller {
                         self.notice(format!("CLOSESTREAM: {e}"));
                     }
             }
+            AppCommand::Extract { ids, format } => self.extract(&ids, format),
             AppCommand::ResetTotals => {
                 let st = &mut self.settings.status;
                 st.total_dl = 0;
@@ -1081,6 +1082,41 @@ impl Controller {
             upnp: self.upnp_status.clone(),
         });
         self.publish_status();
+    }
+
+    /// `ExtractDataClick` with the `Extractor` options.
+    fn extract(&mut self, ids: &[String], format: tcp_core::routers::ExtractFormat) {
+        use tcp_core::settings::ExtractDelimiterType;
+        let ex = &self.settings.extractor;
+        let delimiter = match ex.extract_delimiter_type {
+            ExtractDelimiterType::Comma => ",",
+            ExtractDelimiterType::Newline => "\n",
+            ExtractDelimiterType::Auto => match format {
+                tcp_core::routers::ExtractFormat::Hash | tcp_core::routers::ExtractFormat::CountryCode => ",",
+                _ => "\n",
+            },
+        };
+        let options = tcp_core::routers::ExtractOptions {
+            delimiter: delimiter.to_owned(),
+            remove_duplicates: ex.remove_duplicate_on_extract,
+            bracket_country_codes: ex.format_codes_on_extract,
+            bracket_ipv6: ex.format_ipv6_on_extract,
+            ..Default::default()
+        };
+        let mut text = self.db.extract(ids, format, &options, |cc| {
+            let code = tcp_core::model::country_code(cc);
+            tr(code, code)
+        });
+        if ex.sort_on_extract && delimiter == "\n" && format != tcp_core::routers::ExtractFormat::Csv {
+            let mut lines: Vec<&str> = text.lines().collect();
+            lines.sort_by(|a, b| tcp_core::format::compare_natural_text(a, b, false));
+            text = lines.join("\n");
+        }
+        let count = text.lines().filter(|l| !l.is_empty()).count();
+        self.emit(AppEvent::Clipboard {
+            note: format!("{}: {count}", tr("gui.extract.copied", "Copied to clipboard")),
+            text,
+        });
     }
 
     // ---- exit chain (ExitProxy.pas / StartExitChain) ------------------------------------

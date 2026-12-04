@@ -119,6 +119,40 @@ fn filter_bar(ui: &mut Ui, filter: &mut RelaysFilterView, commands: &mut Vec<App
     }
 }
 
+/// `InsertExtractMenu` formats.
+pub(crate) const EXTRACT_FORMATS: [(tcp_core::routers::ExtractFormat, &str, &str); 16] = {
+    use tcp_core::routers::ExtractFormat as F;
+    [
+        (F::Ipv4Port, "gui.ex.ipv4_port", "IPv4:port"),
+        (F::Ipv4, "gui.ex.ipv4", "IPv4"),
+        (F::Ipv6, "gui.ex.ipv6", "IPv6"),
+        (F::Ipv6Port, "gui.ex.ipv6_port", "[IPv6]:port"),
+        (F::Ipv4Socket, "gui.ex.ipv4_socket", "IPv4 socket"),
+        (F::Ipv6Socket, "gui.ex.ipv6_socket", "IPv6 socket"),
+        (F::Ipv4Cidr, "gui.ex.ipv4_cidr", "IPv4 CIDR"),
+        (F::Hash, "gui.ex.hash", "Fingerprint"),
+        (F::Nickname, "gui.ex.nickname", "Nickname"),
+        (F::CountryCode, "gui.ex.country", "Country code"),
+        (F::Ipv4CountryCode, "gui.ex.ipv4_country", "IPv4 + country code"),
+        (F::Ipv6CountryCode, "gui.ex.ipv6_country", "IPv6 + country code"),
+        (F::Ipv4Bridge, "gui.ex.ipv4_bridge", "Bridge (IPv4)"),
+        (F::Ipv6Bridge, "gui.ex.ipv6_bridge", "Bridge (IPv6)"),
+        (F::FallbackDir, "gui.ex.fallback", "FallbackDir"),
+        (F::Csv, "gui.ex.csv", "CSV"),
+    ]
+};
+
+pub(crate) fn extract_menu(ui: &mut Ui, ids: &[String], commands: &mut Vec<AppCommand>) {
+    ui.menu_button(tr("gui.extract", "Extract data"), |ui| {
+        for (format, id, text) in EXTRACT_FORMATS {
+            if ui.button(tr(id, text)).clicked() {
+                commands.push(AppCommand::Extract { ids: ids.to_vec(), format });
+                ui.close();
+            }
+        }
+    });
+}
+
 fn node_menu(ui: &mut Ui, ids: Vec<String>, commands: &mut Vec<AppCommand>) {
     for (kind, id, text) in [
         (NodeType::Entry, "gui.fav.entry", "Favourite entry nodes"),
@@ -211,6 +245,7 @@ pub fn relays(ui: &mut Ui, state: &mut RelaysViewState, commands: &mut Vec<AppCo
     }
     .show(ui, &mut view.state, |ui, row| {
         let ids = if selected.contains(&row.id) { selected.clone() } else { vec![row.id.clone()] };
+        extract_menu(ui, &ids, commands);
         node_menu(ui, ids, commands);
         ui.separator();
         if ui.button(tr("228", "Copy")).clicked() {

@@ -96,6 +96,8 @@ pub enum AppEvent {
     /// The runtime changed settings itself (node lists, hashed password…): refresh the
     /// Options panel's applied state and draft.
     SettingsChanged(Box<tcp_core::settings::Settings>),
+    /// Text for the clipboard and a short confirmation.
+    Clipboard { text: String, note: String },
     /// Scanner progress text; `None` = no scan running.
     Scan(Option<String>),
     /// Exit proxy check result text keyed by `exit_proxy_key` (`host:port:user`).
@@ -138,6 +140,11 @@ pub enum AppCommand {
     DestroyExitCircuits,
     /// `miResetTotalsCounter`.
     ResetTotals,
+    /// `InsertExtractMenu`/`ExtractDataClick`: copy relay data in a format.
+    Extract {
+        ids: Vec<String>,
+        format: tcp_core::routers::ExtractFormat,
+    },
     /// `RoutersAutoSelectClick`.
     AutoSelect,
     NodeAction {

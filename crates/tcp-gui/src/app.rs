@@ -213,6 +213,10 @@ impl App {
                 }
                 AppEvent::Command(command) => self.commands.push(command),
                 AppEvent::Scan(text) => self.views.relays.scan = text,
+                AppEvent::Clipboard { text, note } => {
+                    ctx.copy_text(text);
+                    self.notice = Some(note);
+                }
                 AppEvent::ExitProxyCheck { key, text } => {
                     self.views.options.exit_checks.insert(key, text);
                 }

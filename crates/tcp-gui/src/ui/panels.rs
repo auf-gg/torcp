@@ -26,6 +26,8 @@ pub(crate) enum GridMenu {
     Plain,
     Circuits,
     Streams,
+    /// Rows are relays (circuit path): offer the extract menu.
+    Relays,
 }
 
 pub(crate) fn grid(
@@ -64,6 +66,10 @@ pub(crate) fn grid(
                 commands.push(AppCommand::DestroyExitCircuits);
                 ui.close();
             }
+        }
+        if menu == GridMenu::Relays {
+            let ids = if selected.contains(&row.id) { selected.clone() } else { vec![row.id.clone()] };
+            super::relays::extract_menu(ui, &ids, commands);
         }
         if menu == GridMenu::Streams && ui.button(tr("gui.close_streams", "Close streams")).clicked() {
             let ids = if selected.contains(&row.id) { selected.clone() } else { vec![row.id.clone()] };
@@ -227,7 +233,7 @@ pub fn circuits(ui: &mut Ui, state: &mut CircuitsViewState, commands: &mut Vec<A
                         .filter_map(|(i, c)| matches!(i, 0 | 1 | 2 | 3 | 6).then_some(c))
                         .collect::<Vec<_>>(),
                     commands,
-                    GridMenu::Plain,
+                    GridMenu::Relays,
                 );
             });
             ui.add_space(6.0);
