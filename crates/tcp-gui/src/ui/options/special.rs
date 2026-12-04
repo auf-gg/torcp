@@ -29,8 +29,66 @@ pub fn handled(path: &str) -> bool {
 
 pub fn before_fields(ui: &mut egui::Ui, tab: Tab, draft: &mut Settings) {
     if tab == Tab::Filter {
+        templates(ui, draft);
         country_filter(ui, draft);
     }
+}
+
+/// `miSaveTemplateClick` / template part of `FilterLoadClick` / `FilterDeleteClick`.
+fn templates(ui: &mut egui::Ui, draft: &mut Settings) {
+    use tcp_core::templates::{TPL_COUNTRIES, TPL_EXCLUDES, TPL_ROUTERS, Template};
+    let id = ui.scope_id().with("template-name");
+    let mut name: String = ui.data_mut(|d| d.get_temp(id).unwrap_or_default());
+    ui.group(|ui| {
+        ui.set_width(ui.available_width() - 8.0);
+        ui.strong(tr("gui.tpl", "Templates"));
+        ui.horizontal(|ui| {
+            for (label_id, text, bit) in [
+                ("gui.tpl.countries", "Countries", TPL_COUNTRIES),
+                ("gui.tpl.routers", "Favourite nodes", TPL_ROUTERS),
+                ("gui.tpl.excludes", "Excluded nodes", TPL_EXCLUDES),
+            ] {
+                let mut save = draft.filter.tpl_save.0 & bit != 0;
+                if ui.checkbox(&mut save, tr(label_id, text)).changed() {
+                    draft.filter.tpl_save.0 ^= bit;
+                    draft.filter.tpl_load.0 = draft.filter.tpl_save.0;
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut name).hint_text(tr("257", "Template name")).desired_width(200.0));
+            let valid = Template::valid_name(&name);
+            if ui.add_enabled(valid, egui::Button::new(tr("gui.tpl.save", "Save template"))).clicked() {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
+                let template = Template::capture(&name, draft);
+                tcp_core::templates::save(draft, &template, now);
+                name.clear();
+            }
+        });
+        let mut load = None;
+        let mut delete = None;
+        for (key, template) in tcp_core::templates::list(draft) {
+            ui.horizontal(|ui| {
+                ui.label(&template.name);
+                if ui.small_button(tr("gui.tpl.load", "Load")).clicked() {
+                    load = Some(template.clone());
+                }
+                if ui.small_button("✖").clicked() {
+                    delete = Some(key.clone());
+                }
+            });
+        }
+        if let Some(template) = load {
+            template.apply(draft);
+        }
+        if let Some(key) = delete {
+            draft.templates.remove(&key);
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(id, name));
 }
 
 pub fn after_fields(ui: &mut egui::Ui, tab: Tab, draft: &mut Settings) {

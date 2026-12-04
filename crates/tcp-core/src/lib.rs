@@ -22,3 +22,4 @@ pub mod i18n;
 pub mod settings;
 
 pub mod apply;
+pub mod templates;
