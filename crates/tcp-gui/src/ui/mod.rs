@@ -73,6 +73,8 @@ pub struct RelaysViewState {
     pub countries: GridView,
     pub show_countries: bool,
     pub filter: crate::view_model::RelaysFilterView,
+    #[serde(skip)]
+    pub scan: Option<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]

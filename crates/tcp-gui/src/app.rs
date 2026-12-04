@@ -212,6 +212,7 @@ impl App {
                     self.startup = false;
                 }
                 AppEvent::Command(command) => self.commands.push(command),
+                AppEvent::Scan(text) => self.views.relays.scan = text,
                 AppEvent::ExitProxyCheck { key, text } => {
                     self.views.options.exit_checks.insert(key, text);
                 }

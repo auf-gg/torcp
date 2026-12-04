@@ -4,7 +4,7 @@
 //! per-country totals grid.
 
 use egui::Ui;
-use tcp_core::model::{COUNTRY_CODES, NodeType};
+use tcp_core::model::{COUNTRY_CODES, NodeType, ScanPurpose, ScanType};
 
 use crate::{
     i18n_shim::tr,
@@ -148,6 +148,44 @@ pub fn relays(ui: &mut Ui, state: &mut RelaysViewState, commands: &mut Vec<AppCo
             commands.push(AppCommand::RefreshRelays);
         }
         ui.label(format!("{}: {}", tr("643", "Selected"), state.relays.state.selected.len()));
+        ui.separator();
+        let selected: Vec<String> = state.relays.state.selected.iter().cloned().collect();
+        ui.menu_button(tr("gui.scan", "Scan"), |ui| {
+            for (id, text, scan_type, purpose) in [
+                ("gui.scan.new", "New relays", ScanType::Both, ScanPurpose::New),
+                ("gui.scan.failed", "New and failed", ScanType::Both, ScanPurpose::NewAndFailed),
+                ("gui.scan.all", "All relays", ScanType::Both, ScanPurpose::All),
+                ("gui.scan.ping_all", "Ping of all relays", ScanType::Ping, ScanPurpose::All),
+                ("gui.scan.alive_all", "Availability of all relays", ScanType::Alive, ScanPurpose::All),
+                ("gui.scan.guards", "Guards", ScanType::Both, ScanPurpose::Guards),
+            ] {
+                if ui.button(tr(id, text)).clicked() {
+                    commands.push(AppCommand::Scan { scan_type, purpose, ids: Vec::new() });
+                    ui.close();
+                }
+            }
+            if ui
+                .add_enabled(!selected.is_empty(), egui::Button::new(tr("gui.scan.selected", "Selected relays")))
+                .clicked()
+            {
+                commands.push(AppCommand::Scan {
+                    scan_type: ScanType::Both,
+                    purpose: ScanPurpose::Selected,
+                    ids: selected.clone(),
+                });
+                ui.close();
+            }
+        });
+        if state.scan.is_some() && ui.button(tr("gui.scan.stop", "Stop scan")).clicked() {
+            commands.push(AppCommand::StopScan);
+        }
+        if ui.button(tr("gui.autosel", "Auto-select nodes")).clicked() {
+            commands.push(AppCommand::AutoSelect);
+        }
+        if let Some(text) = &state.scan {
+            ui.spinner();
+            ui.label(text);
+        }
     });
     if state.show_countries {
         ui.allocate_ui(egui::vec2(ui.available_width(), 135.0), |ui| {

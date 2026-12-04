@@ -72,6 +72,8 @@ pub enum AppEvent {
     /// The runtime changed settings itself (node lists, hashed password…): refresh the
     /// Options panel's applied state and draft.
     SettingsChanged(Box<tcp_core::settings::Settings>),
+    /// Scanner progress text; `None` = no scan running.
+    Scan(Option<String>),
     /// Exit proxy check result text keyed by `exit_proxy_key` (`host:port:user`).
     ExitProxyCheck { key: String, text: String },
     Command(AppCommand),
@@ -91,6 +93,16 @@ pub enum AppCommand {
     /// `RemoveFromNodeListClick`).
     /// `btnExitProxyCheck`: check every exit proxy through tor.
     CheckExitProxies,
+    /// `ScannerMenuClick`: ping / availability scan of relays (`ids` for `Selected`).
+    Scan {
+        scan_type: tcp_core::model::ScanType,
+        purpose: tcp_core::model::ScanPurpose,
+        ids: Vec<String>,
+    },
+    /// `miStopScanClick`.
+    StopScan,
+    /// `RoutersAutoSelectClick`.
+    AutoSelect,
     NodeAction {
         ids: Vec<String>,
         kind: tcp_core::model::NodeType,

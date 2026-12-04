@@ -6,6 +6,7 @@
 //! [`AppCommand`]s and receives [`AppEvent`]s.
 
 mod rows;
+mod scan;
 
 use std::fs::{File, OpenOptions};
 use std::io::{BufReader, Write};
@@ -105,6 +106,15 @@ struct Controller {
     last_bandwidth: Option<(u64, u64)>,
     exit_proxy: Option<ExitProxyHandle>,
     exit_rx: Option<mpsc::Receiver<ExitProxyEvent>>,
+    schedule: tcp_tor::scanner::ScanSchedule,
+    scanner: Option<tcp_tor::scanner::ScannerHandle>,
+    scan_rx: Option<mpsc::Receiver<tcp_tor::scanner::ScanEvent>>,
+    scan_progress: Option<watch::Receiver<tcp_tor::scanner::ScanProgress>>,
+    scan_total: usize,
+    scan_selection: std::collections::HashSet<String>,
+    relays_dirty: bool,
+    auto_select_pending: bool,
+    last_auto_scan: std::time::Instant,
 }
 
 impl Controller {
@@ -142,6 +152,15 @@ impl Controller {
             last_bandwidth: None,
             exit_proxy: None,
             exit_rx: None,
+            schedule: tcp_tor::scanner::ScanSchedule::new(),
+            scanner: None,
+            scan_rx: None,
+            scan_progress: None,
+            scan_total: 0,
+            scan_selection: Default::default(),
+            relays_dirty: false,
+            auto_select_pending: false,
+            last_auto_scan: std::time::Instant::now(),
         }
     }
 
@@ -178,13 +197,14 @@ impl Controller {
                 Some(()) = changed_opt(&mut self.updates) => self.updates_changed().await,
                 Some(event) = self.net_rx.recv() => self.net_event(event),
                 Some(event) = recv_opt(&mut self.exit_rx) => self.exit_proxy_event(event),
+                Some(event) = recv_opt(&mut self.scan_rx) => self.scan_event(event),
                 Some(db) = once_opt(&mut self.geoip_rx) => {
                     self.geoip = db;
                     self.db.refresh_geoip(&self.geoip);
                     self.publish_relays();
                 }
                 Some(result) = once_opt(&mut self.cache_rx) => self.cache_loaded(result),
-                _ = tick.tick() => self.tick(),
+                _ = tick.tick() => self.tick().await,
             }
         }
         self.shutdown().await;
@@ -463,6 +483,9 @@ impl Controller {
             }
             AppCommand::NodeAction { ids, kind, add } => self.node_action(ids, kind, add).await,
             AppCommand::CheckExitProxies => self.check_exit_proxies(),
+            AppCommand::Scan { scan_type, purpose, ids } => self.request_scan(scan_type, purpose, ids),
+            AppCommand::StopScan => self.stop_scan(),
+            AppCommand::AutoSelect => self.auto_select().await,
             AppCommand::ApplySettings(settings) => self.apply_new_settings(*settings).await,
             AppCommand::ApplyOptions => {
                 let settings = self.settings.clone();
@@ -752,6 +775,8 @@ impl Controller {
             if self.settings.network.use_exit_chain {
                 self.start_exit_chain_soon();
             }
+            // First automatic scan check shortly after the consensus is loaded.
+            self.last_auto_scan = std::time::Instant::now() - scan::AUTO_SCAN_CHECK + Duration::from_secs(15);
         }
     }
 
@@ -946,9 +971,22 @@ impl Controller {
         self.emit(AppEvent::Rows { kind: GridKind::Circuits, revision, rows });
     }
 
-    fn tick(&mut self) {
+    async fn tick(&mut self) {
         if self.circuits_dirty {
             self.publish_circuits();
+        }
+        self.scan_progress_tick();
+        if self.relays_dirty {
+            self.relays_dirty = false;
+            self.publish_relays();
+        }
+        if self.auto_select_pending {
+            self.auto_select_pending = false;
+            self.auto_select().await;
+        }
+        if self.last_auto_scan.elapsed() >= scan::AUTO_SCAN_CHECK {
+            self.last_auto_scan = std::time::Instant::now();
+            self.auto_scan_tick();
         }
     }
 }

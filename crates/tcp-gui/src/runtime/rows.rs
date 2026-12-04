@@ -80,6 +80,18 @@ fn router_ping(db: &RouterDb, router: &RouterInfo) -> Ping {
         .unwrap_or_default()
 }
 
+/// Port column with the availability probe result (`ShowRoutersPortsHint` colours).
+fn port_cell(db: &RouterDb, r: &RouterInfo) -> GridCell {
+    use tcp_core::model::PortState;
+    let state = r.ipv4.map(|ip| db.port_state(IpAddr::V4(ip), r.ipv4_port)).unwrap_or_default();
+    let mark = match state {
+        PortState::Alive => " ✔",
+        PortState::Dead => " ✖",
+        _ => "",
+    };
+    GridCell::number(format!("{}{mark}", r.ipv4_port), r.ipv4_port)
+}
+
 /// `ROUTER_ENTRY_NODES`…`ROUTER_EXCLUDE_NODES` markers.
 fn lists_text(db: &RouterDb, id: &str, r: &RouterInfo) -> String {
     let mut out = String::new();
@@ -113,7 +125,7 @@ pub fn relay_rows(db: &RouterDb, geoip: &GeoIpDb, filter: &tcp_core::routers::Re
                     text(r.ipv4.map(|ip| ip.to_string()).unwrap_or_default()),
                     country_cell(&country),
                     size_cell(weight),
-                    GridCell::number(r.ipv4_port.to_string(), r.ipv4_port),
+                    port_cell(db, r),
                     text(r.version.clone()),
                     ping_cell(router_ping(db, r)),
                     GridCell::number(flags_text(r.flags), r.flags.bits()),
