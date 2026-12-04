@@ -691,10 +691,12 @@ impl Controller {
         let control = self.control.take();
         let result = tor
             .stop_graceful(|| async move {
-                match control {
+                let accepted = match control {
                     Some(c) => c.signal("HALT").await.is_ok(),
                     None => false,
-                }
+                };
+                tracing::debug!("SIGNAL HALT accepted: {accepted}");
+                accepted
             })
             .await;
         if let Err(e) = result {

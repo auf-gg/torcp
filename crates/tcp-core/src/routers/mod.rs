@@ -73,7 +73,6 @@ impl FromStr for NodeEntry {
         if let Ok(ip) = value.parse::<Ipv4Addr>() {
             return Ok(Self::Ipv4(ip));
         }
-        // TODO(integrate): use tcp_core::net for shared CIDR normalization.
         if let Ok(net) = value.parse::<Ipv4Net>() {
             return Ok(Self::Cidr(net.trunc()));
         }
@@ -435,7 +434,7 @@ impl RouterDb {
         if contains(NodeEntry::Ipv4(ip)) {
             return true;
         }
-        // TODO(integrate): use tcp_core::net radix lookup; at most 33 hash probes.
+        // At most 33 hash probes: cheaper than keeping a radix tree in sync with the lists.
         (0..=32).any(|prefix| {
             Ipv4Net::new(ip, prefix)
                 .ok()
@@ -795,10 +794,6 @@ fn port_rank(state: PortState) -> u8 {
     }
 }
 
-// TODO(integrate): use tcp_core::net reserved-range classification.
 fn documentation_address(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => ip.is_documentation(),
-        IpAddr::V6(ip) => (u128::from(ip) >> 96) == 0x20010db8,
-    }
+    crate::net::ip_in_reserved_ranges(ip, crate::net::IpRangeType::Doc)
 }

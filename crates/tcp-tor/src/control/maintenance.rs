@@ -3,11 +3,9 @@
 //! This is not `SIGNAL NEWNYM` or `DROPGUARDS`: Delphi edits tor's state file on shutdown,
 //! preserving all other state. Writes must be atomic and preserve private file permissions.
 
-use std::{
-    fs::{self, OpenOptions},
-    io::{Read, Write},
-    path::Path,
-};
+use std::{fs, io::Read, path::Path};
+
+use tcp_core::paths::atomic_write;
 
 const MAX_STATE_SIZE: u64 = 16 * 1024 * 1024;
 
@@ -85,59 +83,6 @@ fn filter_guards(bytes: &[u8], kind: GuardType) -> (Vec<u8>, usize) {
         }
     }
     (result, removed)
-}
-
-// TODO(integrate): replace with tcp_core::paths::atomic_write after the foundation merge.
-fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let temp = parent.join(format!(
-        ".tcp-guard-reset-{}-{:016x}.tmp",
-        std::process::id(),
-        rand::random::<u64>()
-    ));
-    let result = (|| {
-        let mut options = OpenOptions::new();
-        options.create_new(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&temp)?;
-        file.set_permissions(fs::metadata(path)?.permissions())?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        #[cfg(not(windows))]
-        fs::rename(&temp, path)?;
-        #[cfg(windows)]
-        {
-            use std::os::windows::ffi::OsStrExt;
-            use windows_sys::Win32::Storage::FileSystem::{
-                MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
-            };
-            let source: Vec<u16> = temp.as_os_str().encode_wide().chain(Some(0)).collect();
-            let destination: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-            // SAFETY: Both pointers refer to live, NUL-terminated UTF-16 paths.
-            if unsafe {
-                MoveFileExW(
-                    source.as_ptr(),
-                    destination.as_ptr(),
-                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-                )
-            } == 0
-            {
-                return Err(std::io::Error::last_os_error());
-            }
-        }
-        #[cfg(unix)]
-        fs::File::open(parent)?.sync_all()?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temp);
-    }
-    result
 }
 
 #[cfg(test)]

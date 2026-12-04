@@ -303,9 +303,9 @@ pub fn parse_descriptors(
     Ok(data)
 }
 
-// TODO(integrate): use tcp_core::validate::valid_hash when the foundation lane lands.
+/// Case-insensitive `ValidHash`: user lists may hold lowercase fingerprints.
 pub(crate) fn valid_fingerprint(value: &str) -> bool {
-    value.len() == 40 && value.bytes().all(|b| b.is_ascii_hexdigit())
+    crate::validate::valid_hash(&value.to_ascii_uppercase())
 }
 
 pub fn load_tor_cache(directory: impl AsRef<Path>) -> Result<TorCache, ConsensusError> {
