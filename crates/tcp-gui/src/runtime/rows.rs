@@ -112,7 +112,34 @@ fn lists_text(db: &RouterDb, id: &str, r: &RouterInfo) -> String {
 }
 
 /// Relays grid: nickname, IPv4, country, weight, port, version, ping, flags, lists.
-pub fn relay_rows(db: &RouterDb, geoip: &GeoIpDb, filter: &tcp_core::routers::RelayFilter) -> Vec<GridRow> {
+/// `miRoutersShowFlagsHint`: the flag names of a relay.
+pub fn flags_hint(flags: RouterFlags) -> String {
+    let mut out = Vec::new();
+    for (flag, id, text) in [
+        (RouterFlags::AUTHORITY, "553", "Authority"),
+        (RouterFlags::BAD_EXIT, "", "BadExit"),
+        (RouterFlags::EXIT, "550", "Exit"),
+        (RouterFlags::FAST, "555", "Fast"),
+        (RouterFlags::GUARD, "551", "Guard"),
+        (RouterFlags::HSDIR, "558", "Hidden service directory"),
+        (RouterFlags::STABLE, "556", "Stable"),
+        (RouterFlags::V2DIR, "557", "2nd Directory version"),
+        (RouterFlags::BRIDGE, "554", "Cached bridge"),
+        (RouterFlags::MIDDLE_ONLY, "", "MiddleOnly"),
+    ] {
+        if flags.contains(flag) {
+            out.push(if id.is_empty() { text.to_owned() } else { tr(id, text) });
+        }
+    }
+    out.join("\n")
+}
+
+pub fn relay_rows(
+    db: &RouterDb,
+    geoip: &GeoIpDb,
+    filter: &tcp_core::routers::RelayFilter,
+    show_flags_hint: bool,
+) -> Vec<GridRow> {
     db.filtered(filter)
         .into_iter()
         .map(|(id, r)| {
@@ -128,7 +155,10 @@ pub fn relay_rows(db: &RouterDb, geoip: &GeoIpDb, filter: &tcp_core::routers::Re
                     port_cell(db, r),
                     text(r.version.clone()),
                     ping_cell(router_ping(db, r)),
-                    GridCell::number(flags_text(r.flags), r.flags.bits()),
+                    GridCell {
+                        hint: if show_flags_hint { flags_hint(r.flags) } else { String::new() },
+                        ..GridCell::number(flags_text(r.flags), r.flags.bits())
+                    },
                     text(lists_text(db, id, r)),
                 ],
             }

@@ -478,6 +478,39 @@ impl Controller {
         r.exclude_nodes = exclude.join(",");
     }
 
+    /// Apply settings changed by a menu and send them back to the Options panel.
+    async fn apply_and_publish(&mut self, settings: Settings) {
+        self.apply_new_settings(settings).await;
+        self.emit(AppEvent::SettingsChanged(Box::new(self.settings.clone())));
+    }
+
+    /// `ClearRouters`, `miClearRoutersIncorrectClick`, `miClearRoutersAbsentClick`.
+    async fn clear_lists(&mut self, what: crate::view_model::ClearLists) {
+        use crate::view_model::ClearLists as C;
+        let r = &self.settings.routers;
+        match what {
+            C::Types(types) => self.db.clear_node_types(types),
+            C::Incorrect => {
+                let conversion = tcp_core::routers::ConversionOptions {
+                    enabled: r.enable_convert_nodes_on_incorrect_clear,
+                    ipv4: r.convert_ip_nodes,
+                    cidr: r.convert_cidr_nodes,
+                    country: r.convert_country_nodes,
+                    ignore_exclude: r.ignore_convert_exclude_nodes,
+                    invert: false,
+                };
+                self.db.clear_incorrect(conversion);
+            }
+            C::Absent { preserve_excludes } => {
+                let native = self.settings.filter.exclude_bridges_when_counting;
+                self.db.clear_absent(preserve_excludes, native);
+            }
+        }
+        self.store_node_lists();
+        let settings = self.settings.clone();
+        self.apply_and_publish(settings).await;
+    }
+
     /// `AddToNodesListClick` / `RemoveFromNodeListClick` with the `ConvertNodes` options.
     async fn node_action(&mut self, entries: Vec<String>, kind: tcp_core::model::NodeType, add: bool, invert: bool) {
         use tcp_core::routers::{ConversionOptions, NodeEntry};
@@ -553,10 +586,28 @@ impl Controller {
                 }
             }
             AppCommand::RelaysFilter(view) => {
-                self.relay_filter = relay_filter(&view);
+                self.relay_filter = relay_filter(&view, &self.settings.routers);
                 self.publish_relays();
             }
             AppCommand::NodeAction { entries, kind, add, invert } => self.node_action(entries, kind, add, invert).await,
+            AppCommand::ClearLists(what) => self.clear_lists(what).await,
+            AppCommand::UseAsBridge(line) => {
+                let mut settings = self.settings.clone();
+                let n = &mut settings.network;
+                n.use_bridges = true;
+                n.use_preferred_bridge = true;
+                n.preferred_bridge = line;
+                self.apply_and_publish(settings).await;
+            }
+            AppCommand::DisableBridges { preferred_only } => {
+                let mut settings = self.settings.clone();
+                if preferred_only {
+                    settings.network.use_preferred_bridge = false;
+                } else {
+                    settings.network.use_bridges = false;
+                }
+                self.apply_and_publish(settings).await;
+            }
             AppCommand::NodeMenu(id) => {
                 if let Some(menu) = self.db.node_menu(&id) {
                     self.emit(AppEvent::NodeMenu(Box::new(menu)));
@@ -600,6 +651,25 @@ impl Controller {
                 self.settings.scanner.manual_ping_measure = ui.scanner.manual_ping_measure;
                 self.settings.scanner.manual_detect_alive_nodes = ui.scanner.manual_detect_alive_nodes;
                 self.settings.network.check_ip_proxy_type = ui.network.check_ip_proxy_type;
+                let (r, u) = (&mut self.settings.routers, &ui.routers);
+                let flags_hint = r.routers_show_flags_hint != u.routers_show_flags_hint;
+                let user_query = r.disable_filters_on_user_query != u.disable_filters_on_user_query;
+                r.load_cached_routers_on_startup = u.load_cached_routers_on_startup;
+                r.routers_show_flags_hint = u.routers_show_flags_hint;
+                r.disable_selection_un_suitable_as_bridge = u.disable_selection_un_suitable_as_bridge;
+                r.enable_convert_nodes_on_incorrect_clear = u.enable_convert_nodes_on_incorrect_clear;
+                r.enable_convert_nodes_on_add_to_nodes_list = u.enable_convert_nodes_on_add_to_nodes_list;
+                r.enable_convert_nodes_on_remove_from_nodes_list = u.enable_convert_nodes_on_remove_from_nodes_list;
+                r.convert_ip_nodes = u.convert_ip_nodes;
+                r.convert_cidr_nodes = u.convert_cidr_nodes;
+                r.convert_country_nodes = u.convert_country_nodes;
+                r.ignore_convert_exclude_nodes = u.ignore_convert_exclude_nodes;
+                r.avoid_adding_incorrect_nodes = u.avoid_adding_incorrect_nodes;
+                r.disable_filters_on_user_query = u.disable_filters_on_user_query;
+                r.disable_filters_on_authority_or_bridge = u.disable_filters_on_authority_or_bridge;
+                if flags_hint || user_query {
+                    self.relays_dirty = true;
+                }
                 if reopen && self.tor.is_some() {
                     self.open_log_file();
                 }
@@ -1446,7 +1516,7 @@ impl Controller {
 
     fn publish_relays(&mut self) {
         let revision = self.next_revision();
-        let rows = rows::relay_rows(&self.db, &self.geoip, &self.relay_filter);
+        let rows = rows::relay_rows(&self.db, &self.geoip, &self.relay_filter, self.settings.routers.routers_show_flags_hint);
         self.emit(AppEvent::Rows { kind: GridKind::Relays, revision, rows });
         let rows = rows::country_rows(&self.db, &self.geoip);
         self.emit(AppEvent::Rows { kind: GridKind::Countries, revision, rows });
@@ -1574,7 +1644,10 @@ fn exit_proxy_list(settings: &Settings) -> Vec<ExitProxyInfo> {
 }
 
 /// Relays panel filter bar → `RelayFilter` (`SetRoutersFilter`).
-fn relay_filter(view: &crate::view_model::RelaysFilterView) -> tcp_core::routers::RelayFilter {
+fn relay_filter(
+    view: &crate::view_model::RelaysFilterView,
+    routers: &tcp_core::settings::RoutersSettings,
+) -> tcp_core::routers::RelayFilter {
     use tcp_core::model::RouterFlags;
     use tcp_core::routers::{CountrySelection, QueryType, RelayFilter, UserQuery};
     let mut filter = RelayFilter::default();
@@ -1603,6 +1676,13 @@ fn relay_filter(view: &crate::view_model::RelaysFilterView) -> tcp_core::routers
         filter.query = UserQuery::parse(kind, &view.query).ok().flatten();
     }
     filter.node_type = view.list;
+    // miDisableFiltersOnUserQuery: a query searches all relays.
+    if filter.query.is_some() && routers.disable_filters_on_user_query {
+        filter.types = Default::default();
+        filter.country = CountrySelection::All;
+        filter.min_bandwidth = 0;
+        filter.node_type = None;
+    }
     filter
 }
 

@@ -73,8 +73,9 @@ pub struct App {
     tray_ready: bool,
     /// Profile paths (logs folder, caches), for menus that open or check files.
     paths: Option<tcp_core::paths::Paths>,
-    /// `CheckOperationConfirmation`: message and the command to run on "Yes".
-    confirm: Option<(String, AppCommand)>,
+    /// `CheckOperationConfirmation` / `ShowMsg(mtQuestion)`: message, the command for
+    /// "Yes" and the optional command for "No".
+    confirm: Option<(String, AppCommand, Option<AppCommand>)>,
     visible: bool,
     exiting: bool,
     startup: bool,
@@ -386,11 +387,15 @@ impl App {
                     Panel::Status => panels::status(ui, &mut self.views.status.graph, self.samples.make_contiguous(), &self.status),
                     Panel::Circuits => panels::circuits(ui, &mut self.views.circuits, &mut self.commands),
                     Panel::Relays => {
-                        let before = self.views.options.applied.scanner.clone();
-                        let mut scanner = before.clone();
-                        crate::ui::relays::relays(ui, &mut self.views.relays, &mut scanner, &mut self.commands);
-                        if scanner != before {
-                            self.store_ui(|s| s.scanner = scanner.clone(), false);
+                        let before = self.views.options.applied.clone();
+                        let mut settings = before.clone();
+                        let mut ask = None;
+                        crate::ui::relays::relays(ui, &mut self.views.relays, &mut settings, &mut ask, &mut self.commands);
+                        if settings != before {
+                            self.store_ui(|s| *s = settings.clone(), false);
+                        }
+                        if let Some((caption, command)) = ask {
+                            self.ask_soft(&caption, command);
                         }
                     }
                 }
@@ -581,7 +586,7 @@ impl App {
                     if ui.button(tr(id, text)).clicked() {
                         let restart = if running { format!("{}. ", tr("164", "This operation requires restarting Tor")) } else { String::new() };
                         let text = tcp_core::i18n::format_placeholders(&tr("346", "Frequent change of guard nodes can help attackers to detect you. %sDo you want to continue?"), &[&restart]);
-                        self.confirm = Some((text, AppCommand::Maintenance(M::ResetGuards(kind))));
+                        self.confirm = Some((text, AppCommand::Maintenance(M::ResetGuards(kind)), None));
                         ui.close();
                     }
                 }
@@ -601,17 +606,101 @@ impl App {
         });
     }
 
+    /// `mnRouters`: reset filters, options and clearing the node lists.
+    fn relays_menu(&mut self, ui: &mut egui::Ui) {
+        use crate::view_model::ClearLists;
+        use tcp_core::model::NodeTypes;
+        if ui.button(tr("563", "Reset filters")).clicked() {
+            self.views.relays.filter = crate::view_model::RelaysFilterView::default();
+            self.commands.push(AppCommand::RelaysFilter(self.views.relays.filter.clone()));
+            ui.close();
+        }
+        ui.checkbox(&mut self.views.relays.show_countries, tr("526", "Country filter"));
+        let before = self.views.options.applied.routers.clone();
+        let mut r = before.clone();
+        ui.menu_button(tr("107", "Settings"), |ui| {
+            ui.checkbox(&mut self.views.relays.relays.state.scroll_top_on_sort, tr("160", "Scroll to top on sort"));
+            ui.checkbox(&mut r.routers_show_flags_hint, tr("568", "Show flag hints on mouse hover"));
+            ui.checkbox(&mut r.load_cached_routers_on_startup, tr("569", "Load relays from cache on startup"));
+            ui.checkbox(&mut r.disable_selection_un_suitable_as_bridge, tr("570", "Prevent selection of unsuitable nodes as a bridge"));
+            ui.menu_button(tr("571", "Convert IP, CIDR and country codes to hashes"), |ui| {
+                ui.checkbox(&mut r.enable_convert_nodes_on_incorrect_clear, tr("572", "When clearing the incorrect nodes"));
+                ui.checkbox(&mut r.enable_convert_nodes_on_add_to_nodes_list, tr("573", "When adding to the node list"));
+                ui.checkbox(&mut r.enable_convert_nodes_on_remove_from_nodes_list, tr("574", "When deleting from the node list"));
+                ui.separator();
+                ui.checkbox(&mut r.convert_ip_nodes, tr("575", "Convert IP addresses"));
+                ui.checkbox(&mut r.convert_cidr_nodes, tr("576", "Convert CIDR ranges"));
+                ui.checkbox(&mut r.convert_country_nodes, tr("577", "Convert country codes"));
+                ui.separator();
+                ui.checkbox(&mut r.ignore_convert_exclude_nodes, tr("578", "Ignore the list of excluded nodes"));
+                ui.checkbox(&mut r.avoid_adding_incorrect_nodes, tr("579", "Avoid adding incorrect nodes"));
+            });
+            ui.menu_button(tr("580", "Disable filters on event"), |ui| {
+                ui.checkbox(&mut r.disable_filters_on_user_query, tr("581", "Sending a user query"));
+                ui.checkbox(&mut r.disable_filters_on_authority_or_bridge, tr("582", "Choosing Bridges or Authority nodes"));
+            });
+        });
+        if r != before {
+            let filter_changed = r.disable_filters_on_user_query != before.disable_filters_on_user_query;
+            self.store_ui(|s| s.routers = r.clone(), false);
+            if filter_changed {
+                self.commands.push(AppCommand::RelaysFilter(self.views.relays.filter.clone()));
+            }
+        }
+        let busy = matches!(self.status.state, ConnectionState::Connecting(_));
+        ui.add_enabled_ui(!busy, |ui| {
+            ui.menu_button(tr("278", "Clear"), |ui| {
+                for (i, (id, text, what)) in [
+                    ("288", "Entry", ClearLists::Types(NodeTypes::ENTRY)),
+                    ("289", "Middle", ClearLists::Types(NodeTypes::MIDDLE)),
+                    ("290", "Exit", ClearLists::Types(NodeTypes::EXIT)),
+                    ("287", "Excluded", ClearLists::Types(NodeTypes::EXCLUDE)),
+                    ("584", "All favorites", ClearLists::Types(NodeTypes::FAVORITES)),
+                    ("585", "Incorrect nodes", ClearLists::Incorrect),
+                    ("586", "Missing from the consensus", ClearLists::Absent { preserve_excludes: true }),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    if i == 4 || i == 5 {
+                        ui.separator();
+                    }
+                    if ui.button(tr(id, text)).clicked() {
+                        if let ClearLists::Absent { .. } = what {
+                            // ShowMsg('358'): Yes keeps the excluded nodes.
+                            let text = tr("358", "Nodes missing from the consensus will be removed from user lists. Ignore the list of excluded nodes?");
+                            self.confirm = Some((
+                                text,
+                                AppCommand::ClearLists(ClearLists::Absent { preserve_excludes: true }),
+                                Some(AppCommand::ClearLists(ClearLists::Absent { preserve_excludes: false })),
+                            ));
+                        } else {
+                            self.commands.push(AppCommand::ClearLists(what));
+                        }
+                        ui.close();
+                    }
+                }
+            });
+        });
+    }
+
     /// `CheckOperationConfirmation`: "Do you really want to …? It cannot be undone."
     fn ask(&mut self, operation: &str, command: AppCommand) {
         let text = tcp_core::i18n::format_placeholders(
             &tr("405", "Do you really want to: \"%s\"?\n\nThe selected action cannot be undone!"),
             &[&operation],
         );
-        self.confirm = Some((text, command));
+        self.confirm = Some((text, command, None));
+    }
+
+    /// `CheckOperationConfirmation(…, NoCancel = False)`: "Do you really want to …?"
+    fn ask_soft(&mut self, operation: &str, command: AppCommand) {
+        let text = tcp_core::i18n::format_placeholders(&tr("608", "Do you really want to: \"%s\"?"), &[&operation]);
+        self.confirm = Some((text, command, None));
     }
 
     fn confirm_dialog(&mut self, ctx: &Context) {
-        let Some((text, _)) = &self.confirm else { return };
+        let Some((text, _, _)) = &self.confirm else { return };
         let text = text.replace("\r\n", "\n");
         let mut answer = None;
         let modal = egui::Modal::new(egui::Id::unique("confirm")).show(ctx, |ui| {
@@ -631,10 +720,13 @@ impl App {
             answer = Some(false);
         }
         if let Some(yes) = answer
-            && let Some((_, command)) = self.confirm.take()
-            && yes
+            && let Some((_, on_yes, on_no)) = self.confirm.take()
         {
-            self.commands.push(command);
+            if yes {
+                self.commands.push(on_yes);
+            } else if let Some(on_no) = on_no {
+                self.commands.push(on_no);
+            }
         }
     }
 
@@ -755,16 +847,7 @@ impl App {
             ui.close();
         }
         match panel {
-            Panel::Relays => {
-                ui.checkbox(
-                    &mut self.views.relays.relays.state.scroll_top_on_sort,
-                    tr("160", "Scroll to top on sort"),
-                );
-                ui.checkbox(
-                    &mut self.views.relays.show_countries,
-                    tr("526", "Country filter"),
-                );
-            }
+            Panel::Relays => self.relays_menu(ui),
             Panel::Log => self.log_menu(ui),
             Panel::Status => {
                 ui.checkbox(&mut self.views.status.graph.download, tr("212", "Download"));

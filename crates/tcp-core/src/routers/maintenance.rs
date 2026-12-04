@@ -40,6 +40,16 @@ impl RouterDb {
 }
 
 impl RouterDb {
+    /// `ClearRouters`: drop `types` from every node-list entry (`FAVORITES` means the
+    /// Entry, Middle and Exit lists).
+    pub fn clear_node_types(&mut self, types: NodeTypes) {
+        let mask = if types.contains(NodeTypes::FAVORITES) { ROLES | types } else { types };
+        for entry_types in self.nodes.values_mut() {
+            entry_types.remove(mask);
+        }
+        self.nodes.retain(|_, t| !t.is_empty());
+    }
+
     /// `ClearBridgesCache`. `keep: None` forgets every cached bridge; otherwise only the
     /// unnecessary ones: relay bridges not in `keep` (the user's bridge list), relay
     /// bridges gone from the consensus, and bridges whose port was found dead.

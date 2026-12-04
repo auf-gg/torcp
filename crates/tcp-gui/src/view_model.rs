@@ -167,6 +167,12 @@ pub enum AppCommand {
     },
     /// Ask for the "Change node lists" menu data of one relay.
     NodeMenu(String),
+    /// `miClearRouters`.
+    ClearLists(ClearLists),
+    /// `SelectNodeAsBridge`: use this bridge line as the preferred bridge.
+    UseAsBridge(String),
+    /// `DisableBridges`: turn off the preferred bridge only, or bridges altogether.
+    DisableBridges { preferred_only: bool },
     ApplyOptions,
     /// Options panel "Apply": validated settings to persist and write into torrc.
     ApplySettings(Box<tcp_core::settings::Settings>),
@@ -266,3 +272,13 @@ pub const SERVER_CACHE_FILES: &[&str] = &[
     "cached-microdescs",
     "cached-microdescs.new",
 ];
+
+/// What `miClearRouters` removes from the node lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClearLists {
+    Types(tcp_core::model::NodeTypes),
+    /// `miClearRoutersIncorrect`.
+    Incorrect,
+    /// `miClearRoutersAbsent`; `preserve_excludes` keeps entries of the exclude list.
+    Absent { preserve_excludes: bool },
+}

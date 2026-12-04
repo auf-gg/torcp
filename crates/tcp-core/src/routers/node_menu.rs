@@ -23,6 +23,10 @@ pub struct NodeMenu {
     pub items: Vec<NodeMenuItem>,
     /// Node-list entries that cover the relay and their lists (the delete submenu).
     pub matches: Vec<(NodeEntry, NodeTypes)>,
+    /// `GetBridgeStr` for "use as bridge": IPv4 and IPv6 lines, empty when unavailable.
+    pub bridge_lines: [String; 2],
+    /// Alive, on a reachable port and not excluded (`miDisableSelectionUnSuitableAsBridge`).
+    pub suitable_bridge: bool,
 }
 
 /// Entry, Middle, Exit, Exclude: the order of the menu's list submenus.
@@ -78,7 +82,10 @@ impl RouterDb {
             .map(|(entry, types)| (entry.clone(), *types))
             .collect();
         matches.sort_by_key(|(entry, _)| entry.to_string());
-        Some(NodeMenu { id: id.to_owned(), items, matches })
+        let bridge_lines = [false, true].map(|v6| self.bridge_string(id, router, v6, false).unwrap_or_default());
+        let suitable_bridge = router.params.contains(P::ALIVE)
+            && !self.router_in_nodes_list(id, router, NodeType::Exclude, false);
+        Some(NodeMenu { id: id.to_owned(), items, matches, bridge_lines, suitable_bridge })
     }
 }
 

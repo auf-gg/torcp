@@ -173,14 +173,80 @@ fn entry_caption(entry: &tcp_core::routers::NodeEntry) -> String {
 /// `InsertNodesMenu`: add one relay to a list as a fingerprint, address, range or
 /// country, remove its entries, auto-select. Several selected relays are added or
 /// removed by fingerprint.
+/// The relay's menu data, asking the runtime for it once.
+fn loaded_menu(ui: &Ui, id: &str, commands: &mut Vec<AppCommand>) -> Option<tcp_core::routers::NodeMenu> {
+    let (data_id, requested_id) = *NODE_MENU;
+    let menu: Option<tcp_core::routers::NodeMenu> = ui.data(|d| d.get_temp(data_id)).filter(|m: &tcp_core::routers::NodeMenu| m.id == id);
+    let requested: Option<String> = ui.data(|d| d.get_temp(requested_id));
+    if menu.is_none() && requested.as_deref() != Some(id) {
+        ui.data_mut(|d| d.insert_temp(requested_id, id.to_owned()));
+        commands.push(AppCommand::NodeMenu(id.to_owned()));
+    }
+    menu
+}
+
+/// `InsertRelayMenu` ("Relay operations"): Tor Metrics page, scan this relay, use it as
+/// the preferred bridge, turn bridges off.
+pub(crate) fn relay_operations(
+    ui: &mut Ui,
+    id: &str,
+    settings: &tcp_core::settings::Settings,
+    scanning: bool,
+    ask: &mut Option<(String, AppCommand)>,
+    commands: &mut Vec<AppCommand>,
+) {
+    ui.menu_button(tr("310", "Relay Operations"), |ui| {
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        if ui.button(tr("281", "Get Information")).clicked() {
+            let url = format!("{}#details/{id}", settings.user_overrides.metrics_url);
+            let _ = crate::shell::open(url);
+            ui.close();
+        }
+        ui.separator();
+        let s = &settings.scanner;
+        for (enabled, scan_type, label, text) in [
+            (s.enable_detect_alive_nodes, ScanType::Alive, "687", "Check reachability"),
+            (s.enable_ping_measure, ScanType::Ping, "686", "Measure ping"),
+        ] {
+            if ui.add_enabled(enabled && !scanning, egui::Button::new(tr(label, text))).clicked() {
+                commands.push(AppCommand::Scan { scan_type, purpose: ScanPurpose::Selected, ids: vec![id.to_owned()] });
+                ui.close();
+            }
+        }
+        let Some(menu) = loaded_menu(ui, id, commands) else {
+            ui.spinner();
+            return;
+        };
+        let n = &settings.network;
+        let allowed = settings.server.server_mode == tcp_core::settings::ServerMode::Disabled
+            && (menu.suitable_bridge || !settings.routers.disable_selection_un_suitable_as_bridge);
+        ui.separator();
+        ui.label(tr("564", "Use as bridge"));
+        for line in &menu.bridge_lines {
+            if !line.is_empty() && ui.add_enabled(allowed, egui::Button::new(line.as_str())).clicked() {
+                commands.push(AppCommand::UseAsBridge(line.clone()));
+                ui.close();
+            }
+        }
+        ui.separator();
+        for (enabled, preferred_only, label, text) in [
+            (n.use_bridges && n.use_preferred_bridge, true, "694", "Disable preferred bridge"),
+            (n.use_bridges, false, "565", "Disable bridges"),
+        ] {
+            if ui.add_enabled(enabled, egui::Button::new(tr(label, text))).clicked() {
+                *ask = Some((tr(label, text), AppCommand::DisableBridges { preferred_only }));
+                ui.close();
+            }
+        }
+    });
+}
+
 /// egui memory keys: the relay's menu data from the runtime, and the pending request.
 pub(crate) static NODE_MENU: std::sync::LazyLock<(egui::Id, egui::Id)> =
     std::sync::LazyLock::new(|| (egui::Id::unique("node-menu"), egui::Id::unique("node-menu-requested")));
 
 pub(crate) fn node_menu(ui: &mut Ui, ids: Vec<String>, commands: &mut Vec<AppCommand>) {
     let (data_id, requested_id) = *NODE_MENU;
-    let loaded: Option<tcp_core::routers::NodeMenu> = ui.data(|d| d.get_temp(data_id));
-    let requested: Option<String> = ui.data(|d| d.get_temp(requested_id));
     let forget = |ui: &Ui| {
         ui.data_mut(|d| {
             d.remove::<tcp_core::routers::NodeMenu>(data_id);
@@ -192,12 +258,7 @@ pub(crate) fn node_menu(ui: &mut Ui, ids: Vec<String>, commands: &mut Vec<AppCom
         // The first frame may only hold a spinner: never let that width wrap the items.
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         if let [id] = ids.as_slice() {
-            let menu = loaded.as_ref().filter(|m| &m.id == id);
-            if menu.is_none() && requested.as_deref() != Some(id) {
-                ui.data_mut(|d| d.insert_temp(requested_id, id.clone()));
-                commands.push(AppCommand::NodeMenu(id.clone()));
-            }
-            let Some(menu) = menu.cloned() else {
+            let Some(menu) = loaded_menu(ui, id, commands) else {
                 ui.spinner();
                 return;
             };
@@ -312,12 +373,16 @@ pub(crate) fn scan_menu(
     }
 }
 
+/// `settings` is a copy of the applied settings; the caller saves interface changes.
+/// `ask` receives an operation that needs confirmation (caption, command).
 pub fn relays(
     ui: &mut Ui,
     state: &mut RelaysViewState,
-    scanner: &mut tcp_core::settings::ScannerSettings,
+    settings: &mut tcp_core::settings::Settings,
+    ask: &mut Option<(String, AppCommand)>,
     commands: &mut Vec<AppCommand>,
 ) {
+    let scanner = &mut settings.scanner;
     filter_bar(ui, &mut state.filter, commands);
     ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut state.show_countries, tr("526", "Country filter"));
@@ -354,6 +419,8 @@ pub fn relays(
     }
     let columns = relay_columns();
     let selected: Vec<String> = state.relays.state.selected.iter().cloned().collect();
+    let settings_ro: &tcp_core::settings::Settings = settings;
+    let scanning = state.scan.is_some();
     let view = &mut state.relays;
     DataGrid {
         id: "relays",
@@ -365,6 +432,9 @@ pub fn relays(
     .show(ui, &mut view.state, |ui, row| {
         let ids = if selected.contains(&row.id) { selected.clone() } else { vec![row.id.clone()] };
         extract_menu(ui, &ids, commands);
+        if let [id] = ids.as_slice() {
+            relay_operations(ui, id, settings_ro, scanning, ask, commands);
+        }
         node_menu(ui, ids, commands);
         ui.separator();
         if ui.button(tr("228", "Copy")).clicked() {
