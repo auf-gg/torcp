@@ -72,7 +72,9 @@ pub struct RelaysViewState {
     pub relays: GridView,
     pub countries: GridView,
     pub show_countries: bool,
-    pub filter: crate::view_model::RelaysFilterView,
+    /// `Routers/CurrentFilter`, loaded from and saved to the settings.
+    #[serde(skip)]
+    pub filter: tcp_core::routers::RoutersFilterState,
     #[serde(skip)]
     pub scan: Option<String>,
 }

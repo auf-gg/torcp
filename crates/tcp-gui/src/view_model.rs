@@ -118,7 +118,7 @@ pub enum AppCommand {
     CloseCircuit(String),
     RefreshRelays,
     /// Relays panel filter bar (`SetRoutersFilter`, `edRoutersQuery`, `cbxRoutersCountry`).
-    RelaysFilter(RelaysFilterView),
+    RelaysFilter(tcp_core::routers::RoutersFilterState),
     /// Add/remove relays to a favourites or exclude list (`AddToNodesListClick`,
     /// `RemoveFromNodeListClick`).
     /// `btnExitProxyCheck`: check every exit proxy through tor.
@@ -179,27 +179,6 @@ pub enum AppCommand {
     ToggleVisible,
     ShowPanel(crate::ui::Panel),
     Exit,
-}
-
-/// What the Relays panel filter bar selects.
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
-pub struct RelaysFilterView {
-    pub guard: bool,
-    pub exit: bool,
-    pub fast: bool,
-    pub stable: bool,
-    pub hsdir: bool,
-    pub alive: bool,
-    pub reverse: bool,
-    /// `None` = all countries, `Some("*")` = countries of the Filter tab, else a code.
-    pub country: Option<String>,
-    pub min_weight_mib: u32,
-    /// `USER_QUERY_*`: 0 hash, 1 nickname, 2 IPv4, 3 IPv6, 6 version, 7 ping, 8 transport.
-    pub query_type: u8,
-    pub query: String,
-    /// Show only relays in a favourites/exclude list.
-    pub list: Option<tcp_core::model::NodeType>,
 }
 
 /// Runtime adapters enqueue work here; implementations must never block the UI thread.

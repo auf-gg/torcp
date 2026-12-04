@@ -32,13 +32,6 @@ de = "Hinzufügen"
 es = "Añadir"
 zh = "添加"
 
-["alive"]
-en = "Alive"
-ru = "Живые"
-de = "Erreichbar"
-es = "Vivos"
-zh = "存活"
-
 ["all_countries"]
 en = "All countries"
 ru = "Все страны"
@@ -626,13 +619,6 @@ ru = "Удалить"
 de = "Entfernen"
 es = "Eliminar"
 zh = "删除"
-
-["reverse"]
-en = "Invert"
-ru = "Инвертировать"
-de = "Umkehren"
-es = "Invertir"
-zh = "反选"
 
 ["runtime.stub"]
 en = "Runtime not connected yet. Use --demo to preview the interface."

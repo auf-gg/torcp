@@ -205,6 +205,7 @@ impl App {
         self.paths = Some(paths.clone());
         self.views.options.load(settings);
         self.sync_window_from_settings(None);
+        self.views.relays.filter = tcp_core::routers::RoutersFilterState::parse(&settings.routers.current_filter);
         self.commands.push(AppCommand::RelaysFilter(self.views.relays.filter.clone()));
     }
 
@@ -611,7 +612,9 @@ impl App {
         use crate::view_model::ClearLists;
         use tcp_core::model::NodeTypes;
         if ui.button(tr("563", "Reset filters")).clicked() {
-            self.views.relays.filter = crate::view_model::RelaysFilterView::default();
+            // miRtResetFilter: back to Routers/DefaultFilter.
+            self.views.relays.filter =
+                tcp_core::routers::RoutersFilterState::parse(&self.views.options.applied.routers.default_filter);
             self.commands.push(AppCommand::RelaysFilter(self.views.relays.filter.clone()));
             ui.close();
         }
@@ -640,12 +643,12 @@ impl App {
                 ui.checkbox(&mut r.disable_filters_on_authority_or_bridge, tr("582", "Choosing Bridges or Authority nodes"));
             });
         });
+        if ui.button(tr("583", "Save as Default filter")).clicked() {
+            r.default_filter = self.views.relays.filter.encode();
+            ui.close();
+        }
         if r != before {
-            let filter_changed = r.disable_filters_on_user_query != before.disable_filters_on_user_query;
             self.store_ui(|s| s.routers = r.clone(), false);
-            if filter_changed {
-                self.commands.push(AppCommand::RelaysFilter(self.views.relays.filter.clone()));
-            }
         }
         let busy = matches!(self.status.state, ConnectionState::Connecting(_));
         ui.add_enabled_ui(!busy, |ui| {

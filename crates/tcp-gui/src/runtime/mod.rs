@@ -22,7 +22,7 @@ use tcp_core::apply::{ApplyEnv, ApplyError, apply_settings_with};
 use tcp_core::geoip::GeoIpDb;
 use tcp_core::model::{SpeedSample, country_code};
 use tcp_core::paths::Paths;
-use tcp_core::routers::RouterDb;
+use tcp_core::routers::{RouterDb, RoutersFilterState};
 use tcp_core::settings::Settings;
 use tcp_core::torrc::{ConfigError, ConfigFile, ConfigFlags};
 use tcp_tor::control::{
@@ -128,12 +128,15 @@ struct Controller {
     /// A bridge was marked dead by `CheckDirFetches`: re-apply bridges (`BridgesRecalculate`).
     bridges_recalculate: bool,
     last_bridges_apply: std::time::Instant,
+    /// `Routers/CurrentFilter` as last set by the Relays panel.
+    relay_filter_state: RoutersFilterState,
     /// `LastNewDescriptorsDate`: mtime of `cached-descriptors.new` at the last load.
     new_descriptors_date: Option<SystemTime>,
 }
 
 impl Controller {
     fn new(sink: EventSink, paths: Paths, settings: Settings) -> Self {
+        let relay_filter_state = RoutersFilterState::parse(&settings.routers.current_filter);
         let wake_sink = sink.clone();
         let waker: tcp_tor::Waker = Arc::new(move || wake_sink.wake());
         let (net, net_rx) = NetHandle::new(waker.clone());
@@ -185,6 +188,7 @@ impl Controller {
             active_bridges: Vec::new(),
             bridges_recalculate: false,
             last_bridges_apply: std::time::Instant::now(),
+            relay_filter_state,
             new_descriptors_date: None,
         }
     }
@@ -384,7 +388,10 @@ impl Controller {
         // The runtime owns the traffic totals and scan dates; the GUI copy may be stale.
         let status = self.settings.status.clone();
         let scanner = self.settings.scanner.clone();
+        let current_filter = std::mem::take(&mut self.settings.routers.current_filter);
         self.settings = settings;
+        // The Relays panel owns the current filter (it never goes through Options).
+        self.settings.routers.current_filter = current_filter;
         self.settings.status.total_dl = status.total_dl;
         self.settings.status.total_ul = status.total_ul;
         self.settings.status.total_start_date = status.total_start_date;
@@ -476,6 +483,40 @@ impl Controller {
         r.middle_nodes = middle.join(",");
         r.exit_nodes = exit.join(",");
         r.exclude_nodes = exclude.join(",");
+    }
+
+    /// `LoadRoutersFilterData` → filter: the used bridges and fallback directories
+    /// come from the current settings.
+    fn update_relay_filter(&mut self) {
+        let state = &self.relay_filter_state;
+        let mut filter = match state.to_filter() {
+            Ok(filter) => filter,
+            Err(_) => RoutersFilterState { query_text: String::new(), ..state.clone() }.to_filter().unwrap_or_default(),
+        };
+        if filter.selected_bridges_only {
+            filter.selected_bridges = self
+                .active_bridges
+                .iter()
+                .filter_map(|line| tcp_core::bridge::parse_bridge(line).ok())
+                .filter(|b| !b.hash.is_empty())
+                .map(|b| b.hash.to_ascii_uppercase())
+                .collect();
+        }
+        if filter.fallback_dirs_only {
+            let l = &self.settings.lists;
+            let list = match l.fallback_dirs_type {
+                tcp_core::settings::FallbackDirsType::Builtin => {
+                    tcp_core::settings::BuiltinDefaults::get().fallback_dirs.clone()
+                }
+                tcp_core::settings::FallbackDirsType::User => self.settings.fallback_dirs.clone(),
+            };
+            filter.fallback_sockets = list
+                .iter()
+                .filter_map(|line| tcp_core::bridge::parse_fallback_dir(line.trim()).ok())
+                .map(|f| (f.ipv4, f.ipv4_port))
+                .collect();
+        }
+        self.relay_filter = filter;
     }
 
     /// Apply settings changed by a menu and send them back to the Options panel.
@@ -585,8 +626,10 @@ impl Controller {
                     self.publish_relays();
                 }
             }
-            AppCommand::RelaysFilter(view) => {
-                self.relay_filter = relay_filter(&view, &self.settings.routers);
+            AppCommand::RelaysFilter(state) => {
+                self.settings.routers.current_filter = state.encode();
+                self.relay_filter_state = state;
+                self.update_relay_filter();
                 self.publish_relays();
             }
             AppCommand::NodeAction { entries, kind, add, invert } => self.node_action(entries, kind, add, invert).await,
@@ -653,7 +696,6 @@ impl Controller {
                 self.settings.network.check_ip_proxy_type = ui.network.check_ip_proxy_type;
                 let (r, u) = (&mut self.settings.routers, &ui.routers);
                 let flags_hint = r.routers_show_flags_hint != u.routers_show_flags_hint;
-                let user_query = r.disable_filters_on_user_query != u.disable_filters_on_user_query;
                 r.load_cached_routers_on_startup = u.load_cached_routers_on_startup;
                 r.routers_show_flags_hint = u.routers_show_flags_hint;
                 r.disable_selection_un_suitable_as_bridge = u.disable_selection_un_suitable_as_bridge;
@@ -667,7 +709,8 @@ impl Controller {
                 r.avoid_adding_incorrect_nodes = u.avoid_adding_incorrect_nodes;
                 r.disable_filters_on_user_query = u.disable_filters_on_user_query;
                 r.disable_filters_on_authority_or_bridge = u.disable_filters_on_authority_or_bridge;
-                if flags_hint || user_query {
+                r.default_filter = u.default_filter.clone();
+                if flags_hint {
                     self.relays_dirty = true;
                 }
                 if reopen && self.tor.is_some() {
@@ -1641,49 +1684,6 @@ fn exit_proxy_list(settings: &Settings) -> Vec<ExitProxyInfo> {
             active: p.active,
         })
         .collect()
-}
-
-/// Relays panel filter bar → `RelayFilter` (`SetRoutersFilter`).
-fn relay_filter(
-    view: &crate::view_model::RelaysFilterView,
-    routers: &tcp_core::settings::RoutersSettings,
-) -> tcp_core::routers::RelayFilter {
-    use tcp_core::model::RouterFlags;
-    use tcp_core::routers::{CountrySelection, QueryType, RelayFilter, UserQuery};
-    let mut filter = RelayFilter::default();
-    let mut flags = RouterFlags::empty();
-    for (on, flag) in [
-        (view.guard, RouterFlags::GUARD),
-        (view.exit, RouterFlags::EXIT),
-        (view.fast, RouterFlags::FAST),
-        (view.stable, RouterFlags::STABLE),
-        (view.hsdir, RouterFlags::HSDIR),
-    ] {
-        if on {
-            flags |= flag;
-        }
-    }
-    filter.types.flags = flags;
-    filter.types.alive = view.alive;
-    filter.types.reverse = view.reverse;
-    filter.country = match view.country.as_deref() {
-        None => CountrySelection::All,
-        Some("*") => CountrySelection::Filter,
-        Some(code) => tcp_core::model::country_id(code).map_or(CountrySelection::All, CountrySelection::Country),
-    };
-    filter.min_bandwidth = view.min_weight_mib.saturating_mul(1024);
-    if let Some(kind) = QueryType::from_id(view.query_type) {
-        filter.query = UserQuery::parse(kind, &view.query).ok().flatten();
-    }
-    filter.node_type = view.list;
-    // miDisableFiltersOnUserQuery: a query searches all relays.
-    if filter.query.is_some() && routers.disable_filters_on_user_query {
-        filter.types = Default::default();
-        filter.country = CountrySelection::All;
-        filter.min_bandwidth = 0;
-        filter.node_type = None;
-    }
-    filter
 }
 
 fn issue_text(issue: &tcp_core::apply::Issue) -> String {

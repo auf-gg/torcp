@@ -4,11 +4,12 @@
 //! per-country totals grid.
 
 use egui::Ui;
+use tcp_core::routers::{QueryType, RoutersFilterState};
 use tcp_core::model::{COUNTRY_CODES, NodeType, ScanPurpose, ScanType};
 
 use crate::{
     i18n_shim::tr,
-    view_model::{AppCommand, RelaysFilterView},
+    view_model::AppCommand,
     widgets::grid::{DataGrid, DataType, GridColumn},
 };
 
@@ -41,83 +42,156 @@ pub(crate) fn relay_columns() -> Vec<GridColumn> {
     cols
 }
 
-const QUERY_TYPES: [(u8, &str); 7] = [
-    (0, "Hash"),
-    (1, "Nickname"),
-    (2, "IPv4"),
-    (3, "IPv6"),
-    (6, "Version"),
-    (7, "Ping"),
-    (8, "Transport"),
+/// `mnShowNodes`: node type bits of `RoutersFilterState::node_types`.
+const NODE_TYPES: [(i32, &str, &str); 13] = [
+    (1, "550", "Exit"),
+    (2, "551", "Guard"),
+    (8, "552", "Ordinary"),
+    (4, "553", "Authority"),
+    (8192, "606", "Consensus node"),
+    (16, "554", "Cached bridge"),
+    (32, "555", "Fast"),
+    (64, "556", "Stable"),
+    (128, "557", "2nd Directory version"),
+    (256, "558", "Hidden service directory"),
+    (512, "560", "Recommended version"),
+    (2048, "561", "Alive node"),
+    (4096, "562", "Reverse filter conditions"),
 ];
 
-fn filter_bar(ui: &mut Ui, filter: &mut RelaysFilterView, commands: &mut Vec<AppCommand>) {
+/// `RoutersCustomFilter` lists: Entry, Middle, Exit, Excluded, favourites, used
+/// bridges, used fallback directories.
+const CUSTOM_FILTERS: [(i32, &str, &str); 8] = [
+    (0, "gui.all_lists", "Any list"),
+    (1, "288", "Entry"),
+    (2, "289", "Middle"),
+    (3, "290", "Exit"),
+    (4, "287", "Excluded"),
+    (5, "584", "All favorites"),
+    (6, "644", "Used bridges"),
+    (7, "649", "Used fallback directories"),
+];
+
+/// `paRouters` filter controls over the Delphi filter state (`Routers/CurrentFilter`).
+fn filter_bar(
+    ui: &mut Ui,
+    filter: &mut RoutersFilterState,
+    routers: &tcp_core::settings::RoutersSettings,
+    commands: &mut Vec<AppCommand>,
+) {
     let before = filter.clone();
+    let mut apply_query = false;
     ui.horizontal_wrapped(|ui| {
-        ui.checkbox(&mut filter.guard, "Guard");
-        ui.checkbox(&mut filter.exit, "Exit");
-        ui.checkbox(&mut filter.fast, "Fast");
-        ui.checkbox(&mut filter.stable, "Stable");
-        ui.checkbox(&mut filter.hsdir, "HSDir");
-        ui.checkbox(&mut filter.alive, tr("gui.alive", "Alive"));
-        ui.checkbox(&mut filter.reverse, tr("gui.reverse", "Invert"));
-        ui.separator();
-        let country_text = match &filter.country {
-            None => tr("gui.all_countries", "All countries"),
-            Some(c) if c == "*" => tr("120", "Filter"),
-            Some(c) => tr(c, c),
+        ui.menu_button(tr("547", "Node type"), |ui| {
+            for (mask, id, text) in NODE_TYPES {
+                if mask == 2048 {
+                    ui.separator();
+                }
+                let mut on = filter.node_types & mask != 0;
+                if ui.checkbox(&mut on, tr(id, text)).changed() {
+                    filter.set_type(mask, on, routers.disable_filters_on_authority_or_bridge);
+                }
+            }
+            ui.separator();
+            if ui.button(tr("369", "Unselect All")).clicked() {
+                filter.node_types = 0;
+            }
+        });
+        let country_text = match filter.country {
+            -1 => tr("gui.all_countries", "All countries"),
+            -2 => tr("120", "Filter"),
+            id => {
+                let code = tcp_core::model::country_code(id.clamp(0, 255) as u8);
+                tr(code, code)
+            }
         };
         egui::ComboBox::from_id_salt("relays-country")
             .selected_text(country_text)
             .height(400.0)
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut filter.country, None, tr("gui.all_countries", "All countries"));
-                ui.selectable_value(&mut filter.country, Some("*".into()), tr("120", "Filter"));
-                let mut countries: Vec<(String, &str)> =
-                    COUNTRY_CODES.iter().map(|c| (tr(c, c), *c)).collect();
+                ui.selectable_value(&mut filter.country, -1, tr("gui.all_countries", "All countries"));
+                ui.selectable_value(&mut filter.country, -2, tr("120", "Filter"));
+                let mut countries: Vec<(String, i32)> = COUNTRY_CODES
+                    .iter()
+                    .filter_map(|c| tcp_core::model::country_id(c).map(|id| (tr(c, c), i32::from(id))))
+                    .collect();
                 countries.sort();
-                for (name, code) in countries {
-                    ui.selectable_value(&mut filter.country, Some(code.to_owned()), name);
+                for (name, id) in countries {
+                    ui.selectable_value(&mut filter.country, id, name);
                 }
             });
         ui.label(tr("gui.min_weight", "Weight ≥ MB"));
-        ui.add(egui::DragValue::new(&mut filter.min_weight_mib).range(0..=10240));
-        let list_text = match filter.list {
-            None => tr("gui.all_lists", "Any list"),
-            Some(NodeType::Entry) => tr("gui.fav.entry", "Favourite entry nodes"),
-            Some(NodeType::Middle) => tr("gui.fav.middle", "Favourite middle nodes"),
-            Some(NodeType::Exit) => tr("gui.fav.exit", "Favourite exit nodes"),
-            Some(_) => tr("gui.fav.exclude", "Excluded nodes"),
-        };
+        ui.add(egui::DragValue::new(&mut filter.weight_mib).range(0..=10240));
+        let list_text = CUSTOM_FILTERS
+            .iter()
+            .find(|f| f.0 == filter.current_custom)
+            .map_or_else(|| tr("567", "User query"), |f| tr(f.1, f.2));
         egui::ComboBox::from_id_salt("relays-list").selected_text(list_text).show_ui(ui, |ui| {
-            ui.selectable_value(&mut filter.list, None, tr("gui.all_lists", "Any list"));
-            for (kind, id, text) in [
-                (NodeType::Entry, "gui.fav.entry", "Favourite entry nodes"),
-                (NodeType::Middle, "gui.fav.middle", "Favourite middle nodes"),
-                (NodeType::Exit, "gui.fav.exit", "Favourite exit nodes"),
-                (NodeType::Exclude, "gui.fav.exclude", "Excluded nodes"),
-            ] {
-                ui.selectable_value(&mut filter.list, Some(kind), tr(id, text));
+            for (value, id, text) in CUSTOM_FILTERS {
+                ui.selectable_value(&mut filter.current_custom, value, tr(id, text));
+            }
+        });
+        ui.menu_button(tr("526", "Filters"), |ui| {
+            for (bit, id, text) in [(1, "547", "Node type"), (2, "114", "Country"), (4, "566", "Consensus weight"), (8, "567", "User query")] {
+                let mut on = filter.current_types & bit != 0;
+                if ui.checkbox(&mut on, tr(id, text)).changed() {
+                    filter.current_types ^= bit;
+                }
+            }
+            ui.separator();
+            if ui.button(tr("368", "Select All")).clicked() {
+                filter.current_types = 15;
+            }
+            if ui.button(tr("369", "Unselect All")).clicked() {
+                filter.current_types = 0;
             }
         });
     });
     ui.horizontal(|ui| {
-        let current = QUERY_TYPES.iter().find(|q| q.0 == filter.query_type).map_or("Nickname", |q| q.1);
+        let names: Vec<String> = tr("548", "Hash,Nickname,IPv4 address,IPv6 address,IPv4 port,IPv6 port,Version,Ping,Transport")
+            .split(',')
+            .map(str::to_owned)
+            .collect();
+        let current = names.get(filter.query_type as usize).cloned().unwrap_or_default();
         egui::ComboBox::from_id_salt("relays-query-type").selected_text(current).show_ui(ui, |ui| {
-            for (id, name) in QUERY_TYPES {
-                ui.selectable_value(&mut filter.query_type, id, name);
+            for (index, name) in names.iter().enumerate() {
+                if let Some(kind) = QueryType::from_id(index as u8) {
+                    ui.selectable_value(&mut filter.query_type, kind, name);
+                }
             }
         });
-        ui.add(
-            egui::TextEdit::singleline(&mut filter.query)
+        let edit = ui.add(
+            egui::TextEdit::singleline(&mut filter.query_text)
                 .hint_text(tr("gui.search", "Search…"))
                 .desired_width(260.0),
         );
+        apply_query = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if edit.changed() && filter.query_text.trim().is_empty() {
+            apply_query = true;
+        }
     });
-    if *filter != before {
+    if apply_query {
+        // edRoutersQueryKeyDown: Enter resets the list filter; with DisableFiltersOnUserQuery
+        // (Ctrl inverts it) a query searches every relay (FILTER_BY_QUERY).
+        let ctrl = ui.input(|i| i.modifiers.ctrl);
+        if filter.query_text.trim().is_empty() {
+            filter.query_text.clear();
+            if filter.current_custom == FILTER_BY_QUERY {
+                filter.current_custom = 0;
+            }
+        } else {
+            filter.current_custom = if routers.disable_filters_on_user_query != ctrl { FILTER_BY_QUERY } else { 0 };
+        }
+        commands.push(AppCommand::RelaysFilter(filter.clone()));
+        return;
+    }
+    let query_edit_only = RoutersFilterState { query_text: before.query_text.clone(), ..filter.clone() } == before;
+    if *filter != before && !query_edit_only {
         commands.push(AppCommand::RelaysFilter(filter.clone()));
     }
 }
+
+const FILTER_BY_QUERY: i32 = 30;
 
 /// `InsertExtractMenu` formats.
 pub(crate) const EXTRACT_FORMATS: [(tcp_core::routers::ExtractFormat, &str, &str); 16] = {
@@ -382,8 +456,8 @@ pub fn relays(
     ask: &mut Option<(String, AppCommand)>,
     commands: &mut Vec<AppCommand>,
 ) {
+    filter_bar(ui, &mut state.filter, &settings.routers, commands);
     let scanner = &mut settings.scanner;
-    filter_bar(ui, &mut state.filter, commands);
     ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut state.show_countries, tr("526", "Country filter"));
         ui.label(format!("{}: {}", tr("203", "Total"), state.relays.rows.len()));
