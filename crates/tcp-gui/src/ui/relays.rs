@@ -13,7 +13,7 @@ use crate::{
 };
 
 use super::RelaysViewState;
-use super::panels::{columns, grid};
+use super::panels::{GridMenu, columns, grid};
 
 pub(crate) fn relay_columns() -> Vec<GridColumn> {
     use DataType::*;
@@ -195,7 +195,7 @@ pub fn relays(ui: &mut Ui, state: &mut RelaysViewState, commands: &mut Vec<AppCo
                 ("288", "Guards", DataType::Integer, 100.0),
                 ("gui.exits", "Exits", DataType::Integer, 100.0),
             ]);
-            grid(ui, "countries", &mut state.countries, &cols, commands, false);
+            grid(ui, "countries", &mut state.countries, &cols, commands, GridMenu::Plain);
         });
         ui.separator();
     }

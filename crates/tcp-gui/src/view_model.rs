@@ -101,6 +101,17 @@ pub enum AppCommand {
     },
     /// `miStopScanClick`.
     StopScan,
+    /// Circuits panel view options (`miCircuitFilter`, `miHideCircuitsWithoutStreams`,
+    /// `miAlwaysShowExitCircuit`).
+    CircuitsView {
+        purpose_filter: u32,
+        hide_without_streams: bool,
+        always_show_exit: bool,
+    },
+    /// `miDestroyStreams`: close the given stream ids.
+    CloseStreams(Vec<String>),
+    /// `miDestroyExitCircuits`.
+    DestroyExitCircuits,
     /// `RoutersAutoSelectClick`.
     AutoSelect,
     NodeAction {

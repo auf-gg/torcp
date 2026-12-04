@@ -163,6 +163,55 @@ pub fn country_rows(db: &RouterDb, geoip: &GeoIpDb) -> Vec<GridRow> {
         .collect()
 }
 
+/// `miCircuitFilter` items: (mask bit, purpose string id) — Delphi `ShowCircuits`.
+pub const CIRCUIT_CATEGORIES: [(u32, &str); 18] = [
+    (1, "331"),
+    (2, "332"),
+    (4, "333"),
+    (65536, "172"),
+    (131072, "184"),
+    (8, "334"),
+    (16, "335"),
+    (32, "336"),
+    (64, "337"),
+    (128, "338"),
+    (256, "339"),
+    (512, "340"),
+    (1024, "341"),
+    (2048, "342"),
+    (4096, "343"),
+    (8192, "344"),
+    (32768, "661"),
+    (16384, "345"),
+];
+
+/// Category bit and purpose label of a circuit.
+fn circuit_category(c: &CircuitInfo) -> (u32, &'static str) {
+    use tcp_core::model::{BuildFlags, CircuitPurpose as P};
+    if c.build_flags.contains(BuildFlags::ONE_HOP) {
+        return (1, "331");
+    }
+    match c.purpose {
+        P::General if c.build_flags.contains(BuildFlags::INTERNAL) => (2, "332"),
+        P::General => (4, "333"),
+        P::HsClientHsDir => (8, "334"),
+        P::HsClientIntro => (16, "335"),
+        P::HsClientRend => (32, "336"),
+        P::HsServiceHsDir => (64, "337"),
+        P::HsServiceIntro => (128, "338"),
+        P::HsServiceRend => (256, "339"),
+        P::HsVanguards => (512, "340"),
+        P::PathBiasTesting => (1024, "341"),
+        P::Testing => (2048, "342"),
+        P::CircuitPadding => (4096, "343"),
+        P::MeasureTimeout => (8192, "344"),
+        P::Controller => (32768, "661"),
+        P::ConfluxLinked => (65536, "172"),
+        P::ConfluxUnlinked => (131072, "184"),
+        P::Unknown => (16384, "345"),
+    }
+}
+
 /// `GetCircuitsParamsCount`/flags column text.
 fn circuit_flags_text(flags: CircuitFlags) -> String {
     let mut out = Vec::new();
@@ -190,11 +239,19 @@ fn sort_id(id: &str) -> i128 {
 }
 
 /// Circuits grid plus per-circuit detail rows (path, streams, stream info).
+/// `ShowCircuits` display options.
+#[derive(Clone, Copy, Debug)]
+pub struct CircuitView {
+    pub purpose_filter: u32,
+    pub hide_without_streams: bool,
+    pub always_show_exit: bool,
+}
+
 pub fn circuit_rows(
     state: &CircuitState,
     db: &RouterDb,
     geoip: &GeoIpDb,
-    hide_without_streams: bool,
+    view: CircuitView,
 ) -> (Vec<GridRow>, HashMap<String, CircuitDetail>) {
     let mut by_circuit: HashMap<&str, Vec<(&String, &StreamInfo)>> = HashMap::new();
     for (sid, s) in &state.streams {
@@ -204,24 +261,26 @@ pub fn circuit_rows(
     let mut details = HashMap::new();
     for (id, c) in &state.circuits {
         let streams = by_circuit.remove(id.as_str()).unwrap_or_default();
-        if hide_without_streams && streams.is_empty() && state.exit_circuit.as_ref() != Some(id) {
+        let is_exit = state.exit_circuit.as_ref() == Some(id);
+        if view.hide_without_streams && streams.is_empty() && !(is_exit && view.always_show_exit) {
             continue;
         }
-        rows.push(circuit_row(id, c, streams.len()));
+        let (bit, label) = circuit_category(c);
+        if view.purpose_filter & bit == 0 && !(is_exit && view.always_show_exit && bit == 4) {
+            continue;
+        }
+        rows.push(circuit_row(id, c, streams.len(), label));
         details.insert(id.clone(), circuit_detail(c, &streams, db, geoip));
     }
     (rows, details)
 }
 
-fn circuit_row(id: &str, c: &CircuitInfo, streams: usize) -> GridRow {
+fn circuit_row(id: &str, c: &CircuitInfo, streams: usize, label: &str) -> GridRow {
     GridRow {
         id: id.to_owned(),
         cells: vec![
             GridCell::number(id.to_owned(), sort_id(id)),
-            GridCell {
-                hint: c.purpose.as_str().to_owned(),
-                ..GridCell::number(circuit_flags_text(c.flags), c.flags.bits())
-            },
+            GridCell { hint: circuit_flags_text(c.flags), ..text(tr(label, c.purpose.as_str())) },
             size_cell(c.bytes_read),
             size_cell(c.bytes_written),
             GridCell::number(streams.to_string(), streams as i128),
@@ -302,4 +361,48 @@ fn circuit_detail(
         });
     }
     CircuitDetail { path, streams: stream_rows, info: info_rows }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tcp_core::model::{BuildFlags, CircuitPurpose};
+
+    fn circuit(purpose: CircuitPurpose, build_flags: BuildFlags) -> CircuitInfo {
+        CircuitInfo {
+            build_flags,
+            purpose,
+            streams: 0,
+            nodes: Vec::new(),
+            created: None,
+            bytes_read: 0,
+            bytes_written: 0,
+            flags: CircuitFlags::empty(),
+        }
+    }
+
+    #[test]
+    fn purpose_filter_and_exit_circuit_rules() {
+        let mut state = CircuitState::new();
+        state.circuits.insert("1".into(), circuit(CircuitPurpose::General, BuildFlags::empty()));
+        state.circuits.insert("2".into(), circuit(CircuitPurpose::General, BuildFlags::INTERNAL));
+        state.circuits.insert("3".into(), circuit(CircuitPurpose::HsVanguards, BuildFlags::empty()));
+        state.exit_circuit = Some("1".into());
+        let db = RouterDb::default();
+        let geoip = GeoIpDb::default();
+        let ids = |view| {
+            let (rows, _) = circuit_rows(&state, &db, &geoip, view);
+            let mut ids: Vec<String> = rows.into_iter().map(|r| r.id).collect();
+            ids.sort();
+            ids
+        };
+        let all = CircuitView { purpose_filter: 262_143, hide_without_streams: false, always_show_exit: true };
+        assert_eq!(ids(all), ["1", "2", "3"]);
+        // Only internal circuits: the exit circuit stays visible when "always show" is on.
+        let internal = CircuitView { purpose_filter: 2, ..all };
+        assert_eq!(ids(internal), ["1", "2"]);
+        assert_eq!(ids(CircuitView { always_show_exit: false, ..internal }), ["2"]);
+        // Hide circuits without streams keeps only the exit circuit.
+        assert_eq!(ids(CircuitView { hide_without_streams: true, ..all }), ["1"]);
+    }
 }

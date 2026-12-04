@@ -6,6 +6,7 @@
 //! [`AppCommand`]s and receives [`AppEvent`]s.
 
 mod rows;
+pub use rows::CIRCUIT_CATEGORIES;
 mod scan;
 
 use std::fs::{File, OpenOptions};
@@ -512,6 +513,26 @@ impl Controller {
             AppCommand::Scan { scan_type, purpose, ids } => self.request_scan(scan_type, purpose, ids),
             AppCommand::StopScan => self.stop_scan(),
             AppCommand::AutoSelect => self.auto_select().await,
+            AppCommand::CircuitsView { purpose_filter, hide_without_streams, always_show_exit } => {
+                let c = &mut self.settings.circuits;
+                c.purpose_filter = tcp_core::settings::SettingMask(purpose_filter);
+                c.hide_circuits_without_streams = hide_without_streams;
+                c.always_show_exit_circuit = always_show_exit;
+                self.save_settings();
+                self.publish_circuits();
+            }
+            AppCommand::CloseStreams(ids) => {
+                if let Some(control) = self.control.clone()
+                    && let Err(e) = control.close_streams(&ids).await {
+                        self.notice(format!("CLOSESTREAM: {e}"));
+                    }
+            }
+            AppCommand::DestroyExitCircuits => {
+                if let Some(control) = self.control.clone()
+                    && let Err(e) = control.destroy_exit_circuits(&self.circuits).await {
+                        self.notice(format!("CLOSECIRCUIT: {e}"));
+                    }
+            }
             AppCommand::ApplySettings(settings) => self.apply_new_settings(*settings).await,
             AppCommand::ApplyOptions => {
                 let settings = self.settings.clone();
@@ -1018,12 +1039,13 @@ impl Controller {
     fn publish_circuits(&mut self) {
         self.circuits_dirty = false;
         let revision = self.next_revision();
-        let (rows, details) = rows::circuit_rows(
-            &self.circuits,
-            &self.db,
-            &self.geoip,
-            self.settings.circuits.hide_circuits_without_streams,
-        );
+        let c = &self.settings.circuits;
+        let view = rows::CircuitView {
+            purpose_filter: c.purpose_filter.0,
+            hide_without_streams: c.hide_circuits_without_streams,
+            always_show_exit: c.always_show_exit_circuit,
+        };
+        let (rows, details) = rows::circuit_rows(&self.circuits, &self.db, &self.geoip, view);
         self.emit(AppEvent::CircuitDetails(details));
         self.emit(AppEvent::Rows { kind: GridKind::Circuits, revision, rows });
     }

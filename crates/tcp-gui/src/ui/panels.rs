@@ -20,14 +20,23 @@ pub(crate) fn columns(specs: &[(&str, &str, DataType, f32)]) -> Vec<GridColumn> 
         .collect()
 }
 
+/// Extra context-menu items of a grid.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GridMenu {
+    Plain,
+    Circuits,
+    Streams,
+}
+
 pub(crate) fn grid(
     ui: &mut Ui,
     id: &str,
     view: &mut GridView,
     columns: &[GridColumn],
     commands: &mut Vec<AppCommand>,
-    circuit: bool,
+    menu: GridMenu,
 ) {
+    let selected: Vec<String> = view.state.selected.iter().cloned().collect();
     DataGrid {
         id,
         columns,
@@ -46,8 +55,19 @@ pub(crate) fn grid(
             );
             ui.close();
         }
-        if circuit && ui.button(tr("524", "Close circuit")).clicked() {
-            commands.push(AppCommand::CloseCircuit(row.id.clone()));
+        if menu == GridMenu::Circuits {
+            if ui.button(tr("524", "Close circuit")).clicked() {
+                commands.push(AppCommand::CloseCircuit(row.id.clone()));
+                ui.close();
+            }
+            if ui.button(tr("gui.close_exit_circuits", "Close all exit circuits")).clicked() {
+                commands.push(AppCommand::DestroyExitCircuits);
+                ui.close();
+            }
+        }
+        if menu == GridMenu::Streams && ui.button(tr("gui.close_streams", "Close streams")).clicked() {
+            let ids = if selected.contains(&row.id) { selected.clone() } else { vec![row.id.clone()] };
+            commands.push(AppCommand::CloseStreams(ids));
             ui.close();
         }
     });
@@ -153,12 +173,12 @@ pub fn circuits(ui: &mut Ui, state: &mut CircuitsViewState, commands: &mut Vec<A
         ui.allocate_ui(egui::vec2(width * 0.29, height), |ui| {
             let cols = columns(&[
                 ("gui.col.id", "ID", Integer, 40.0),
-                ("gui.col.flags", "Flags", Flags, 70.0),
+                ("gui.col.purpose", "Purpose", Text, 120.0),
                 ("212", "↓ DL", Size, 75.0),
                 ("213", "↑ UL", Size, 75.0),
                 ("528", "Streams", Integer, 55.0),
             ]);
-            grid(ui, "circuits", &mut state.circuits, &cols, commands, true);
+            grid(ui, "circuits", &mut state.circuits, &cols, commands, GridMenu::Circuits);
         });
         ui.separator();
         ui.vertical(|ui| {
@@ -174,7 +194,7 @@ pub fn circuits(ui: &mut Ui, state: &mut CircuitsViewState, commands: &mut Vec<A
                         .filter_map(|(i, c)| matches!(i, 0 | 1 | 2 | 3 | 6).then_some(c))
                         .collect::<Vec<_>>(),
                     commands,
-                    false,
+                    GridMenu::Plain,
                 );
             });
             ui.add_space(6.0);
@@ -185,7 +205,7 @@ pub fn circuits(ui: &mut Ui, state: &mut CircuitsViewState, commands: &mut Vec<A
                     ("212", "↓ DL", Size, 80.0),
                     ("213", "↑ UL", Size, 80.0),
                 ]);
-                grid(ui, "streams", &mut state.streams, &cols, commands, false);
+                grid(ui, "streams", &mut state.streams, &cols, commands, GridMenu::Streams);
             });
             ui.add_space(6.0);
             ui.allocate_ui(egui::vec2(ui.available_width(), height * 0.24), |ui| {
@@ -202,7 +222,7 @@ pub fn circuits(ui: &mut Ui, state: &mut CircuitsViewState, commands: &mut Vec<A
                     &mut state.details,
                     &cols,
                     commands,
-                    false,
+                    GridMenu::Plain,
                 );
             });
         });

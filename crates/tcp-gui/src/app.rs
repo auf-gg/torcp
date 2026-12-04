@@ -462,6 +462,36 @@ impl App {
                     &mut self.views.circuits.circuits.state.scroll_top_on_sort,
                     tr("160", "Scroll to top on sort"),
                 );
+                ui.separator();
+                let c = &mut self.views.options.applied.circuits;
+                let mut mask = c.purpose_filter.0;
+                let mut hide = c.hide_circuits_without_streams;
+                let mut always = c.always_show_exit_circuit;
+                let mut changed = ui.checkbox(&mut hide, tr("gui.circ.hide_empty", "Hide circuits without streams")).changed();
+                changed |= ui.checkbox(&mut always, tr("gui.circ.always_exit", "Always show the exit circuit")).changed();
+                ui.menu_button(tr("gui.circ.filter", "Circuit filter"), |ui| {
+                    for (bit, id) in crate::runtime::CIRCUIT_CATEGORIES {
+                        let mut on = mask & bit != 0;
+                        if ui.checkbox(&mut on, tr(id, id)).changed() {
+                            mask = if on { mask | bit } else { mask & !bit };
+                            changed = true;
+                        }
+                    }
+                });
+                if changed {
+                    c.purpose_filter = tcp_core::settings::SettingMask(mask);
+                    c.hide_circuits_without_streams = hide;
+                    c.always_show_exit_circuit = always;
+                    let d = &mut self.views.options.draft.circuits;
+                    d.purpose_filter = tcp_core::settings::SettingMask(mask);
+                    d.hide_circuits_without_streams = hide;
+                    d.always_show_exit_circuit = always;
+                    self.commands.push(AppCommand::CircuitsView {
+                        purpose_filter: mask,
+                        hide_without_streams: hide,
+                        always_show_exit: always,
+                    });
+                }
             }
         }
     }
