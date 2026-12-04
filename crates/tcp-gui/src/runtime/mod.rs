@@ -17,7 +17,7 @@ use std::time::{Duration, SystemTime};
 
 use tokio::sync::{mpsc, oneshot, watch};
 
-use tcp_core::apply::{ApplyEnv, ApplyError, apply_settings};
+use tcp_core::apply::{ApplyEnv, ApplyError, apply_settings_with};
 use tcp_core::geoip::GeoIpDb;
 use tcp_core::model::{SpeedSample, country_code};
 use tcp_core::paths::Paths;
@@ -281,10 +281,27 @@ impl Controller {
             geoip_v4: self.paths.find_geoip("geoip"),
             geoip_v6: self.paths.find_geoip("geoip6"),
             tor_running: self.control.is_some(),
-            file_bridges: None,
+            file_bridges: self.file_bridges(),
             favorite_guards: None,
             tor_exe: self.paths.find_tor(),
         }
+    }
+
+    /// `LoadBridgesFromFile`: one bridge per line, with or without a leading `Bridge `.
+    fn file_bridges(&self) -> Option<Vec<String>> {
+        let n = &self.settings.network;
+        if n.bridges_type != tcp_core::settings::BridgesType::File || n.bridges_file_name.trim().is_empty() {
+            return None;
+        }
+        let path = self.paths.get_real_dir(n.bridges_file_name.trim());
+        let text = std::fs::read_to_string(&path).ok()?;
+        Some(
+            text.lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                .map(|l| l.strip_prefix("Bridge ").unwrap_or(l).trim().to_owned())
+                .collect(),
+        )
     }
 
     /// `ApplyOptions` → torrc. Returns `false` (after telling the user) on failure.
@@ -303,7 +320,7 @@ impl Controller {
             }
         };
         let env = self.apply_env();
-        match apply_settings(&self.settings, &mut torrc, &env) {
+        match apply_settings_with(&self.settings, &mut torrc, &env, Some(&self.db)) {
             Ok(outcome) => {
                 self.settings.main.hashed_control_password = outcome.hashed_control_password;
                 for w in &outcome.warnings {

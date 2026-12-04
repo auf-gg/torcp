@@ -226,8 +226,9 @@ pub fn fallback_dirs(settings: &Settings, torrc: &mut ConfigFile) -> Result<(), 
     torrc.add_all("FallbackDir", &list, F)
 }
 
-/// The bridge lines that will be used (`SaveBridgesData` minus the network-cache based
-/// `ExcludeUnsuitableBridges`, which needs relay data and is applied by the GUI layer).
+/// Candidate bridge lines (`SaveBridgesData` before `ExcludeUnsuitableBridges` and
+/// `LimitBridgesList`, see [`super::bridges`]): the preferred bridge or the selected list,
+/// validated and de-duplicated.
 pub fn bridge_lines(settings: &Settings, file_bridges: Option<&[String]>) -> Vec<String> {
     let n = &settings.network;
     let preferred = n.preferred_bridge.trim();
@@ -242,19 +243,11 @@ pub fn bridge_lines(settings: &Settings, file_bridges: Option<&[String]>) -> Vec
         BridgesType::File => file_bridges.map(<[String]>::to_vec).unwrap_or_default(),
     };
     let mut seen = BTreeSet::new();
-    let mut lines: Vec<String> = source
+    source
         .into_iter()
         .map(|l| l.trim().to_owned())
         .filter(|l| crate::validate::valid_bridge(l) && seen.insert(l.clone()))
-        .collect();
-    if n.use_bridges_limit && n.bridges_limit > 0 {
-        if n.bridges_priority == BridgesPriority::Random {
-            use rand::seq::SliceRandom;
-            lines.shuffle(&mut rand::rng());
-        }
-        lines.truncate(n.bridges_limit as usize);
-    }
-    lines
+        .collect()
 }
 
 /// Transport names a bridge list needs (`SetTransportsList`).

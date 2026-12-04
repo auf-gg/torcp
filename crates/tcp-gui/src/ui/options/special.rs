@@ -6,7 +6,7 @@
 use tcp_core::model::{COUNTRY_CODES, MAX_COUNTRIES};
 use tcp_core::settings::{
     BridgesType, BuiltinDefaults, ExitProxySettings, FallbackDirsType, HiddenServicePort,
-    HiddenServiceSettings, Settings,
+    HiddenServiceSettings, Settings, TransportKind, TransportSettings, TransportState,
 };
 
 use super::Tab;
@@ -35,7 +35,10 @@ pub fn before_fields(ui: &mut egui::Ui, tab: Tab, draft: &mut Settings) {
 
 pub fn after_fields(ui: &mut egui::Ui, tab: Tab, draft: &mut Settings) {
     match tab {
-        Tab::Network => bridges(ui, draft),
+        Tab::Network => {
+            bridges(ui, draft);
+            transports(ui, draft);
+        }
         Tab::HiddenServices => hidden_services(ui, draft),
         Tab::Lists => {
             node_lists(ui, draft);
@@ -293,6 +296,76 @@ pub fn exit_proxies(
             }
             if ui.button(tr("gui.exit_proxy.check", "Check through Tor")).clicked() {
                 commands.push(crate::view_model::AppCommand::CheckExitProxies);
+            }
+        });
+    });
+}
+
+/// `sgTransports` (`ChangeTransportTable`, `miTransportsInsert/Delete/Reset`): pluggable
+/// transports, their handler program, type, state and command-line parameters.
+fn transports(ui: &mut egui::Ui, draft: &mut Settings) {
+    ui.group(|ui| {
+        ui.set_width(ui.available_width() - 8.0);
+        ui.strong(tr("gui.transports", "Pluggable transports"));
+        let mut remove = None;
+        egui::Grid::new("transports").num_columns(6).spacing([8.0, 4.0]).show(ui, |ui| {
+            ui.strong(tr("gui.transports.names", "Transports"));
+            ui.strong(tr("gui.transports.handler", "Handler"));
+            ui.strong(tr("151", "Type"));
+            ui.strong(tr("199", "State"));
+            ui.strong(tr("gui.transports.params", "Parameters"));
+            ui.label("");
+            ui.end_row();
+            for (i, t) in draft.transports.iter_mut().enumerate() {
+                let mut names = t.names.join(",");
+                if ui.add(egui::TextEdit::singleline(&mut names).desired_width(140.0)).changed() {
+                    t.names = names.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect();
+                }
+                ui.add(egui::TextEdit::singleline(&mut t.handler).desired_width(170.0));
+                egui::ComboBox::from_id_salt(("pt-kind", i))
+                    .selected_text(match t.kind {
+                        TransportKind::Client => tr("gui.pt.client", "Client"),
+                        TransportKind::Server => tr("gui.pt.server", "Server"),
+                        TransportKind::Both => tr("gui.pt.both", "Both"),
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut t.kind, TransportKind::Client, tr("gui.pt.client", "Client"));
+                        ui.selectable_value(&mut t.kind, TransportKind::Server, tr("gui.pt.server", "Server"));
+                        ui.selectable_value(&mut t.kind, TransportKind::Both, tr("gui.pt.both", "Both"));
+                    });
+                egui::ComboBox::from_id_salt(("pt-state", i))
+                    .selected_text(match t.state {
+                        TransportState::Auto => tr("gui.pt.auto", "Auto"),
+                        TransportState::Enabled => tr("gui.pt.enabled", "Enabled"),
+                        TransportState::Disabled => tr("gui.pt.disabled", "Disabled"),
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut t.state, TransportState::Auto, tr("gui.pt.auto", "Auto"));
+                        ui.selectable_value(&mut t.state, TransportState::Enabled, tr("gui.pt.enabled", "Enabled"));
+                        ui.selectable_value(&mut t.state, TransportState::Disabled, tr("gui.pt.disabled", "Disabled"));
+                    });
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut t.params_enabled, "");
+                    ui.add_enabled(
+                        t.params_enabled,
+                        egui::TextEdit::singleline(&mut t.params).desired_width(160.0),
+                    );
+                });
+                if ui.small_button("✖").clicked() {
+                    remove = Some(i);
+                }
+                ui.end_row();
+            }
+        });
+        if let Some(i) = remove {
+            draft.transports.remove(i);
+        }
+        ui.horizontal(|ui| {
+            if ui.button(tr("gui.pt.add", "+ Transport")).clicked() {
+                draft.transports.push(TransportSettings::default());
+            }
+            if ui.button(tr("gui.pt.reset", "Reset to defaults")).clicked() {
+                draft.transports = BuiltinDefaults::get().transports.clone();
             }
         });
     });

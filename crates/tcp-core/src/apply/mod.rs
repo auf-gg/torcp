@@ -5,6 +5,7 @@
 //! every apply, leaving unrelated user lines and comments untouched. The panel never
 //! sends `SAVECONF`.
 
+pub mod bridges;
 pub mod writer;
 
 use std::path::PathBuf;
@@ -188,6 +189,17 @@ pub fn apply_settings(
     torrc: &mut ConfigFile,
     env: &ApplyEnv,
 ) -> Result<ApplyOutcome, ApplyError> {
+    apply_settings_with(settings, torrc, env, None)
+}
+
+/// [`apply_settings`] with the relay database, so bridge selection can use scan results,
+/// consensus data, bridge descriptors and the exclude list.
+pub fn apply_settings_with(
+    settings: &Settings,
+    torrc: &mut ConfigFile,
+    env: &ApplyEnv,
+    relays: Option<&crate::routers::RouterDb>,
+) -> Result<ApplyOutcome, ApplyError> {
     let all = validate(settings, env);
     let blocking: Vec<Issue> = all.iter().filter(|i| i.blocking).cloned().collect();
     if !blocking.is_empty() {
@@ -218,7 +230,31 @@ pub fn apply_settings(
     writer::reachable_addresses(settings, torrc)?;
     writer::upstream_proxy(settings, torrc)?;
     writer::fallback_dirs(settings, torrc)?;
-    let bridges = bridge_lines(settings, env.file_bridges.as_deref());
+    let mut bridges = bridge_lines(settings, env.file_bridges.as_deref());
+    if settings.network.exclude_unsuitable_bridges {
+        let transports = available_transports(settings, &find);
+        let reachable = settings.network.use_reachable_addresses.then(|| reachable_ports(settings));
+        let checks = bridges::BridgeChecks {
+            transports: &transports,
+            reachable_ports: reachable.as_ref().filter(|p| !p.is_empty()),
+            relays,
+        };
+        bridges = bridges::exclude_unsuitable(&bridges, &checks);
+    }
+    if settings.network.use_bridges_limit || settings.network.use_preferred_bridge {
+        bridges = bridges::limit(&bridges, settings, relays);
+    }
+    if settings.network.use_bridges && bridges.is_empty() {
+        // Delphi silently turned bridges off; connecting directly when the user asked for
+        // bridges is unsafe for censored users, so refuse instead.
+        return Err(ApplyError::Invalid(vec![Issue::new(
+            OptionsTab::Network,
+            "network.use_bridges",
+            "no_bridges",
+            vec![],
+            true,
+        )]));
+    }
     writer::bridges_and_transports(settings, torrc, &bridges, &find, support, &mut outcome.warnings)?;
     outcome.bridges = bridges;
     writer::nodes(settings, torrc, support)?;
@@ -228,6 +264,35 @@ pub fn apply_settings(
     writer::hidden_services(settings, torrc, env.paths.as_ref().map(|p| p.services_dir.as_path()))?;
     writer::track_host_exits(settings, torrc)?;
     Ok(outcome)
+}
+
+/// Client transports that are enabled and whose handler exists (`TTransportInfo.State`).
+fn available_transports(
+    settings: &Settings,
+    find: &dyn Fn(&str) -> Option<PathBuf>,
+) -> std::collections::BTreeSet<String> {
+    use crate::settings::{TransportKind, TransportState};
+    settings
+        .transports
+        .iter()
+        .filter(|t| t.state != TransportState::Disabled && t.kind != TransportKind::Server)
+        .filter(|t| resolve_handler(&t.handler, find).is_some())
+        .flat_map(|t| t.names.iter().cloned())
+        .collect()
+}
+
+/// `ReachablePortsMap`.
+fn reachable_ports(settings: &Settings) -> std::collections::HashSet<u16> {
+    parse_ports_list(&settings.network.reachable_addresses)
+        .iter()
+        .flat_map(|t| match t.split_once('-') {
+            Some((a, b)) => match (a.parse::<u16>(), b.parse::<u16>()) {
+                (Ok(a), Ok(b)) => (a..=b).collect::<Vec<_>>(),
+                _ => Vec::new(),
+            },
+            None => t.parse().map(|p| vec![p]).unwrap_or_default(),
+        })
+        .collect()
 }
 
 /// Read tor-owned values back from torrc into the settings draft. Settings are the

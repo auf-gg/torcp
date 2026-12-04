@@ -81,6 +81,8 @@ fn builtin_bridges_with_limit_and_transport_warning() {
     settings.network.bridges_type = BridgesType::Builtin;
     settings.network.bridges_list = "obfs4".into();
     settings.network.bridges_limit = 3;
+    // Keep bridges whose transport program is missing (exclusion is tested below).
+    settings.network.exclude_unsuitable_bridges = false;
     let (text, outcome) = apply(&settings, "");
     let bridges: Vec<_> = lines(&text).into_iter().filter(|l| l.starts_with("Bridge ")).collect();
     assert_eq!(bridges.len(), 3, "{text}");
@@ -142,4 +144,19 @@ fn password_auth_hashes_once() {
 #[test]
 fn ports_list_normalisation() {
     assert_eq!(parse_ports_list("443,80, 1-0,x, 22-21,80"), vec!["21-22", "80", "443"]);
+}
+
+#[test]
+fn bridges_without_working_transport_refuse_to_apply() {
+    let mut settings = Settings::default();
+    settings.network.use_bridges = true;
+    settings.network.bridges_type = BridgesType::Builtin;
+    settings.network.bridges_list = "obfs4".into();
+    let mut torrc = ConfigFile::default();
+    match apply_settings(&settings, &mut torrc, &env()) {
+        Err(ApplyError::Invalid(issues)) => {
+            assert!(issues.iter().any(|i| i.message_id == "no_bridges" && i.blocking))
+        }
+        other => panic!("expected no_bridges, got {other:?}"),
+    }
 }
