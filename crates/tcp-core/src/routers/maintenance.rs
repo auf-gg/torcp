@@ -1,5 +1,6 @@
-//! Network cache operations of the "Cache operations" menu: `ClearScannerCacheClick`
-//! and `miClearUnusedNetworkCacheClick` (Main.pas ~19591, ~10739).
+//! Network and bridge cache operations of the "Cache operations" menu:
+//! `ClearScannerCacheClick`, `miClearUnusedNetworkCacheClick` and `ClearBridgesCache`
+//! (Main.pas ~19591, ~10739, ~20990).
 
 use super::*;
 
@@ -35,6 +36,48 @@ impl RouterDb {
             info.ports.retain(|p| ports.contains(&p.port));
             true
         });
+    }
+}
+
+impl RouterDb {
+    /// `ClearBridgesCache`. `keep: None` forgets every cached bridge; otherwise only the
+    /// unnecessary ones: relay bridges not in `keep` (the user's bridge list), relay
+    /// bridges gone from the consensus, and bridges whose port was found dead.
+    pub fn clear_bridges_cache(&mut self, keep: Option<&HashSet<RouterId>>) {
+        let remove: Vec<RouterId> = match keep {
+            None => self.bridges.keys().cloned().collect(),
+            Some(keep) => self
+                .bridges
+                .iter()
+                .filter(|(id, bridge)| {
+                    let unneeded = match self.routers.get(*id) {
+                        Some(router) => router.flags.contains(F::RELAY) && !keep.contains(*id),
+                        None => bridge.kind == BridgeKind::Relay,
+                    };
+                    unneeded
+                        || bridge.router.ipv4.is_some_and(|ip| {
+                            self.port_state(ip.into(), bridge.router.ipv4_port) == PortState::Dead
+                        })
+                })
+                .map(|(id, _)| id.clone())
+                .collect(),
+        };
+        for id in remove {
+            self.bridges.remove(&id);
+            let Some(router) = self.routers.get_mut(&id) else { continue };
+            if router.flags.contains(F::RELAY) {
+                router.flags.remove(F::BRIDGE);
+                router.params.remove(P::BRIDGE);
+            } else {
+                if keep.is_none()
+                    && let Some(ip) = router.ipv4
+                {
+                    let port = router.ipv4_port;
+                    self.set_port_state(ip.into(), port, PortState::None);
+                }
+                self.routers.remove(&id);
+            }
+        }
     }
 }
 
@@ -74,5 +117,37 @@ mod tests {
         assert!(db.network_cache.values().all(|i| i.ping == Ping::None && !i.ports.is_empty()));
         db.clear_scanner_cache(false);
         assert!(db.network_cache.values().all(|i| i.ports.is_empty()));
+    }
+
+    #[test]
+    fn unnecessary_and_all_bridges_are_cleared() {
+        let bridge = |kind, flags| BridgeInfo {
+            router: RouterInfo {
+                ipv4: Some("192.0.2.7".parse().unwrap()),
+                ipv4_port: 443,
+                flags,
+                ..RouterInfo::default()
+            },
+            kind,
+            ..BridgeInfo::default()
+        };
+        let (listed, relay, native, gone) = ("A".repeat(40), "B".repeat(40), "C".repeat(40), "D".repeat(40));
+        let mut db = RouterDb::default();
+        db.bridges.insert(listed.clone(), bridge(BridgeKind::Relay, F::BRIDGE | F::RELAY));
+        db.bridges.insert(relay.clone(), bridge(BridgeKind::Relay, F::BRIDGE | F::RELAY));
+        db.bridges.insert(native.clone(), bridge(BridgeKind::Native, F::BRIDGE));
+        db.bridges.insert(gone.clone(), bridge(BridgeKind::Relay, F::BRIDGE));
+        for id in [&listed, &relay, &native] {
+            db.routers.insert(id.clone(), db.bridges[id].router.clone());
+        }
+        let keep: HashSet<RouterId> = [listed.clone()].into();
+        db.clear_bridges_cache(Some(&keep));
+        let left: BTreeSet<_> = db.bridges.keys().cloned().collect();
+        assert_eq!(left, [listed.clone(), native.clone()].into());
+        assert!(!db.routers[&relay].flags.contains(F::BRIDGE));
+
+        db.clear_bridges_cache(None);
+        assert!(db.bridges.is_empty());
+        assert!(!db.routers.contains_key(&native) && db.routers.contains_key(&listed));
     }
 }

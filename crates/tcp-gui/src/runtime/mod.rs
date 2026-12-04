@@ -128,6 +128,8 @@ struct Controller {
     /// A bridge was marked dead by `CheckDirFetches`: re-apply bridges (`BridgesRecalculate`).
     bridges_recalculate: bool,
     last_bridges_apply: std::time::Instant,
+    /// `LastNewDescriptorsDate`: mtime of `cached-descriptors.new` at the last load.
+    new_descriptors_date: Option<SystemTime>,
 }
 
 impl Controller {
@@ -183,6 +185,7 @@ impl Controller {
             active_bridges: Vec::new(),
             bridges_recalculate: false,
             last_bridges_apply: std::time::Instant::now(),
+            new_descriptors_date: None,
         }
     }
 
@@ -261,6 +264,9 @@ impl Controller {
         });
         if self.settings.main.use_network_cache {
             let _ = self.db.load_network_cache(&self.paths.network_cache_file);
+        }
+        if let Err(e) = self.db.load_bridges_cache(&self.paths.bridges_cache_file) {
+            tracing::warn!("bridges cache: {e}");
         }
         self.load_node_lists();
         if self.settings.routers.load_cached_routers_on_startup {
@@ -1187,6 +1193,37 @@ impl Controller {
                 }
                 let _ = std::fs::remove_dir_all(dir.join("diff-cache"));
             }
+            M::ClearBridgesCache { all } => {
+                if self.tor.is_some() {
+                    return;
+                }
+                let dir = &self.paths.tor_data_dir;
+                let _ = std::fs::remove_file(dir.join("cached-descriptors"));
+                let _ = std::fs::remove_file(dir.join("cached-descriptors.new"));
+                let keep = (!all).then(|| {
+                    let n = &self.settings.network;
+                    let file = self.file_bridges();
+                    let mut lines = if n.bridges_type == tcp_core::settings::BridgesType::Builtin {
+                        Vec::new()
+                    } else {
+                        tcp_core::apply::bridge_lines(&self.settings, file.as_deref())
+                    };
+                    lines.push(n.preferred_bridge.clone());
+                    lines
+                        .iter()
+                        .filter_map(|line| tcp_core::bridge::parse_bridge(line).ok())
+                        .filter(|b| !b.hash.is_empty())
+                        .map(|b| b.hash.to_ascii_uppercase())
+                        .collect::<std::collections::HashSet<_>>()
+                });
+                self.db.clear_bridges_cache(keep.as_ref());
+                self.publish_relays();
+                self.write_torrc();
+                self.save_network_cache_if_stopped();
+                if let Err(e) = self.db.save_bridges_cache(&self.paths.bridges_cache_file) {
+                    self.notice(format!("bridges cache: {e}"));
+                }
+            }
             M::ClearPingCache | M::ClearAliveCache => {
                 let ping = op == M::ClearPingCache;
                 self.db.clear_scanner_cache(ping);
@@ -1332,10 +1369,16 @@ impl Controller {
 
     // ---- relays ------------------------------------------------------------------------
 
+    fn new_descriptors_mtime(&self) -> Option<SystemTime> {
+        std::fs::metadata(self.paths.tor_data_dir.join("cached-descriptors.new")).and_then(|m| m.modified()).ok()
+    }
+
     fn load_tor_cache(&mut self) {
         if self.cache_rx.is_some() {
             return;
         }
+        self.new_descriptors_date = self.new_descriptors_mtime();
+        tracing::debug!("loading tor cache");
         let dir = self.paths.tor_data_dir.clone();
         let (tx, rx) = oneshot::channel();
         self.cache_rx = Some(rx);
@@ -1353,13 +1396,33 @@ impl Controller {
                 if let Some(consensus) = cache.consensus {
                     self.db.apply_consensus(consensus, &Default::default());
                 }
-                self.db.apply_descriptors(cache.descriptors, &[]);
+                let overrides = self.bridge_overrides();
+                self.db.apply_descriptors(cache.descriptors, &overrides);
+                if let Err(e) = self.db.save_bridges_cache(&self.paths.bridges_cache_file) {
+                    tracing::warn!("bridges cache: {e}");
+                }
                 self.db.refresh_geoip(&self.geoip);
                 self.publish_relays();
                 self.circuits_dirty = true;
             }
             Err(e) => tracing::warn!("tor cache: {e}"),
         }
+    }
+
+    /// Configured bridge lines, so descriptors keep their transport and parameters.
+    fn bridge_overrides(&self) -> Vec<tcp_core::routers::BridgeOverride> {
+        let file = self.file_bridges();
+        tcp_core::apply::bridge_lines(&self.settings, file.as_deref())
+            .iter()
+            .filter_map(|line| tcp_core::bridge::parse_bridge(line).ok())
+            .map(|b| tcp_core::routers::BridgeOverride {
+                fingerprint: (!b.hash.is_empty()).then(|| b.hash.to_ascii_uppercase()),
+                address: b.ip,
+                port: b.port,
+                transport: b.transport,
+                params: b.params,
+            })
+            .collect()
     }
 
     fn next_revision(&mut self) -> u64 {
@@ -1405,6 +1468,13 @@ impl Controller {
         if self.auto_select_pending {
             self.auto_select_pending = false;
             self.auto_select().await;
+        }
+        // tmConsensusTimer: bridge descriptors tor journaled since the last load.
+        if self.control.is_some() && self.settings.network.use_bridges && self.cache_rx.is_none() {
+            let date = self.new_descriptors_mtime();
+            if date.is_some() && date != self.new_descriptors_date {
+                self.load_tor_cache();
+            }
         }
         if self.totals_dirty && self.last_totals_save.elapsed() >= Duration::from_secs(300) {
             self.totals_dirty = false;

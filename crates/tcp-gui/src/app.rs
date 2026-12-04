@@ -526,6 +526,7 @@ impl App {
         let paths = self.paths.clone();
         let exists = |f: &dyn Fn(&tcp_core::paths::Paths) -> bool| paths.as_ref().is_some_and(f);
         let network_cache = exists(&|p| p.network_cache_file.exists());
+        let bridges_cache = exists(&|p| p.bridges_cache_file.exists());
         let server_cache = exists(&|p| {
             p.tor_data_dir.join("diff-cache").is_dir()
                 || crate::view_model::SERVER_CACHE_FILES.iter().any(|f| p.tor_data_dir.join(f).exists())
@@ -537,16 +538,19 @@ impl App {
         ui.separator();
         ui.add_enabled_ui(not_starting, |ui| {
             ui.menu_button(tr("478", "Cache operations"), |ui| {
-                let items: [(&str, &str, M, bool); 6] = [
+                let bridges = scan_state && stopped && bridges_cache;
+                let items: [(&str, &str, M, bool); 8] = [
                     ("283", "Clear DNS Cache", M::ClearDnsCache, running),
                     ("480", "Clear server cache", M::ClearServerCache, stopped && server_cache),
+                    ("481", "Clear unnecessary bridges cache", M::ClearBridgesCache { all: false }, bridges),
+                    ("482", "Clear all bridges cache", M::ClearBridgesCache { all: true }, bridges),
                     ("483", "Clear ping requests cache", M::ClearPingCache, scan_state && network_cache),
                     ("484", "Clear node reachability cache", M::ClearAliveCache, scan_state && network_cache),
                     ("485", "Clear unused network cache", M::ClearUnusedNetworkCache, scan_state && network_cache),
                     ("486", "Reset nodes scan schedule", M::ResetScannerSchedule, scan_state),
                 ];
                 for (i, (id, text, op, enabled)) in items.into_iter().enumerate() {
-                    if i == 2 || i == 5 {
+                    if i == 2 || i == 4 || i == 7 {
                         ui.separator();
                     }
                     let caption = tr(id, text);

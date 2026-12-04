@@ -234,6 +234,8 @@ pub enum Maintenance {
     ClearDnsCache,
     /// Delete tor's cached consensus and descriptors (tor stopped).
     ClearServerCache,
+    /// `ClearBridgesCache`: all cached bridges or only the unnecessary ones (tor stopped).
+    ClearBridgesCache { all: bool },
     ClearPingCache,
     ClearAliveCache,
     ClearUnusedNetworkCache,
