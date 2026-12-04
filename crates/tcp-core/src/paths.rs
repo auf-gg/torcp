@@ -282,6 +282,28 @@ impl Drop for ProfileLock {
     }
 }
 
+/// `DeleteFiles(dir + '*.<extension>', max_age)`: removes matching regular files modified
+/// at least `max_age` ago; a zero age removes them all. Returns how many were removed.
+pub fn delete_old_files(dir: &Path, extension: &str, max_age: std::time::Duration) -> usize {
+    let Ok(entries) = fs::read_dir(dir) else { return 0 };
+    let now = std::time::SystemTime::now();
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else { continue };
+        let hidden = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.'));
+        if hidden || !meta.is_file() || path.extension().and_then(|e| e.to_str()) != Some(extension) {
+            continue;
+        }
+        let old = max_age.is_zero()
+            || meta.modified().ok().and_then(|m| now.duration_since(m).ok()).is_some_and(|age| age >= max_age);
+        if old && fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 struct TemporaryFile(PathBuf);
 impl Drop for TemporaryFile {
     fn drop(&mut self) {

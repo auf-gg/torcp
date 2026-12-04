@@ -258,15 +258,11 @@ pub fn get_log_file_name_at(logs_dir: &Path, separate_type: u8, date: NaiveDate)
     let name = match separate_type {
         1 => date.format("%Y-%m").to_string(),
         2 => {
-            // ISO weeks start Monday; a short first week belongs to the previous month.
-            let first_weekday =
-                (date.weekday().num_days_from_monday() + 7 - (date.day() - 1) % 7) % 7;
-            let offset = if first_weekday <= 3 {
-                first_weekday as i32
-            } else {
-                first_weekday as i32 - 7
-            };
-            let week = (date.day() as i32 - 1 + offset).div_euclid(7) + 1;
+            // `WeekOfTheMonth`: ISO weeks start on Monday and belong to the month of their
+            // Thursday, so a short first week counts as the last week of the previous month.
+            let thursday = date - chrono::Days::new(u64::from(date.weekday().num_days_from_monday()))
+                + chrono::Days::new(3);
+            let week = (thursday.day() - 1) / 7 + 1;
             format!("{}-{week}W", date.format("%Y-%m"))
         }
         3 => date.format("%Y-%m-%d").to_string(),

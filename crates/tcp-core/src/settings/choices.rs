@@ -392,3 +392,33 @@ pub enum LogAutoDelType {
     #[serde(rename = "year")]
     Year,
 }
+
+impl SeparateType {
+    /// Delphi `Log/SeparateType` index used by `GetLogFileName`.
+    pub fn delphi_index(self) -> u8 {
+        match self {
+            Self::None => 0,
+            Self::Month => 1,
+            Self::Week => 2,
+            Self::Day => 3,
+        }
+    }
+}
+
+impl LogAutoDelType {
+    /// `miLogAutoDelType` item tag: maximum log age in hours, `Some(0)` = every start.
+    pub fn hours(self) -> Option<u64> {
+        Some(match self {
+            Self::Never => return None,
+            Self::Startup => 0,
+            Self::Day => 24,
+            Self::ThreeDays => 72,
+            Self::Week => 168,
+            Self::TwoWeeks => 336,
+            Self::Month => 730,
+            Self::ThreeMonths => 2190,
+            Self::SixMonths => 4380,
+            Self::Year => 8760,
+        })
+    }
+}

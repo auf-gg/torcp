@@ -71,6 +71,8 @@ pub struct App {
     demo: Option<DemoSource>,
     tray: Option<Tray>,
     tray_ready: bool,
+    /// Profile `logs` folder (`LogsDir`), for the log menu.
+    logs_dir: Option<std::path::PathBuf>,
     visible: bool,
     exiting: bool,
     startup: bool,
@@ -134,6 +136,7 @@ impl App {
             demo: demo.then(|| DemoSource::new(sink)),
             tray: None,
             tray_ready: false,
+            logs_dir: None,
             visible: true,
             exiting: false,
             startup: true,
@@ -159,6 +162,10 @@ impl App {
             MinimizeOnEvent::Startup => MinimizeOn::Startup,
         };
         self.window.minimize_to_tray = m.minimize_to_tray;
+        let log = &self.views.options.applied.log;
+        self.views.log.limit = if log.use_lines_limit { log.lines_limit.max(1) as usize } else { usize::MAX };
+        self.views.log.autoscroll = log.auto_scroll;
+        self.views.log.word_wrap = log.word_wrap;
         if self.window.stay_on_top != m.stay_on_top {
             self.window.stay_on_top = m.stay_on_top;
             if let Some(ctx) = ctx {
@@ -185,12 +192,13 @@ impl App {
             main.minimize_to_tray = self.window.minimize_to_tray;
             main.stay_on_top = self.window.stay_on_top;
         }
-        self.commands.push(AppCommand::SaveUiSettings(Box::new(self.views.options.applied.main.clone())));
+        self.commands.push(AppCommand::SaveUiSettings(Box::new(self.views.options.applied.clone())));
     }
 
     /// Profile name and settings-driven options panel draft.
     pub fn set_profile(&mut self, paths: &tcp_core::paths::Paths, settings: &tcp_core::settings::Settings) {
         self.status.profile = paths.profile.clone();
+        self.logs_dir = Some(paths.logs_dir.clone());
         self.views.options.load(settings);
         self.sync_window_from_settings(None);
         self.commands.push(AppCommand::RelaysFilter(self.views.relays.filter.clone()));
@@ -260,6 +268,7 @@ impl App {
                 }
                 AppEvent::Command(command) => self.commands.push(command),
                 AppEvent::Scan(text) => self.views.relays.scan = text,
+                AppEvent::ClearLog => self.views.log.lines.clear(),
                 AppEvent::Clipboard { text, note } => {
                     ctx.copy_text(text);
                     self.notice = Some(note);
@@ -367,7 +376,7 @@ impl App {
                 }
                 match self.views.panel {
                     Panel::Options => self.views.options.show(ui, &mut self.commands),
-                    Panel::Log => self.views.log.show(ui),
+                    Panel::Log => self.log_panel(ui),
                     Panel::Status => panels::status(ui, &mut self.views.status.graph, self.samples.make_contiguous(), &self.status),
                     Panel::Circuits => panels::circuits(ui, &mut self.views.circuits, &mut self.commands),
                     Panel::Relays => crate::ui::relays::relays(ui, &mut self.views.relays, &mut self.commands),
@@ -491,6 +500,111 @@ impl App {
         });
     }
 
+    /// `paLog`: the log with its toolbar (autoscroll, word wrap, lines limit, safe
+    /// logging, log level).
+    fn log_panel(&mut self, ui: &mut egui::Ui) {
+        use tcp_core::settings::LogLevel;
+        let before = self.views.options.applied.log.clone();
+        let mut log = before.clone();
+        self.views.log.show_with(ui, |ui| {
+            ui.separator();
+            ui.checkbox(&mut log.use_lines_limit, tr("304", "Limit the number of lines"));
+            ui.add_enabled(log.use_lines_limit, egui::DragValue::new(&mut log.lines_limit).range(1024..=65536));
+            ui.checkbox(&mut log.safe_logging, tr("301", "Hide network addresses"));
+            ui.label(tr("302", "Level"));
+            let names: Vec<String> = tr("303", "Debug,Info,Notice,Warnings,Errors").split(',').map(str::to_owned).collect();
+            let levels = [LogLevel::Debug, LogLevel::Info, LogLevel::Notice, LogLevel::Warn, LogLevel::Err];
+            let index = levels.iter().position(|l| *l == log.log_level).unwrap_or(2);
+            egui::ComboBox::from_id_salt("log-level")
+                .selected_text(names.get(index).cloned().unwrap_or_default())
+                .show_ui(ui, |ui| {
+                    for (level, name) in levels.iter().zip(&names) {
+                        ui.selectable_value(&mut log.log_level, *level, name);
+                    }
+                });
+        });
+        log.auto_scroll = self.views.log.autoscroll;
+        log.word_wrap = self.views.log.word_wrap;
+        if log != before {
+            let torrc = (log.log_level, log.safe_logging) != (before.log_level, before.safe_logging);
+            self.store_log_settings(log, torrc);
+        }
+    }
+
+    /// `mnLog` → `miLogOptions`.
+    fn log_menu(&mut self, ui: &mut egui::Ui) {
+        use tcp_core::i18n::TimeUnit;
+        use tcp_core::settings::{LogAutoDelType as Del, SeparateType};
+        let before = self.views.options.applied.log.clone();
+        let mut log = before.clone();
+        ui.checkbox(&mut log.write_log_file, tr("292", "Write to file"));
+        ui.checkbox(&mut log.auto_clear, tr("293", "Clear at every start"));
+        ui.menu_button(tr("511", "Splitting the log file"), |ui| {
+            for (kind, id, text) in [
+                (SeparateType::None, "512", "Do not split"),
+                (SeparateType::Month, "513", "By month"),
+                (SeparateType::Week, "630", "By week"),
+                (SeparateType::Day, "514", "By days"),
+            ] {
+                ui.radio_value(&mut log.separate_type, kind, tr(id, text));
+            }
+        });
+        ui.menu_button(tr("622", "Automatic deletion of logs"), |ui| {
+            ui.radio_value(&mut log.log_auto_del_type, Del::Never, tr("623", "Never"));
+            ui.radio_value(&mut log.log_auto_del_type, Del::Startup, tr("624", "At every start"));
+            ui.menu_button(tr("625", "Older than..."), |ui| {
+                let lang = tcp_core::i18n::current();
+                for (kind, n, unit) in [
+                    (Del::Day, 1, TimeUnit::Day),
+                    (Del::ThreeDays, 3, TimeUnit::Day),
+                    (Del::Week, 1, TimeUnit::Week),
+                    (Del::TwoWeeks, 2, TimeUnit::Week),
+                    (Del::Month, 1, TimeUnit::Month),
+                    (Del::ThreeMonths, 3, TimeUnit::Month),
+                    (Del::SixMonths, 6, TimeUnit::Month),
+                    (Del::Year, 1, TimeUnit::Year),
+                ] {
+                    ui.radio_value(&mut log.log_auto_del_type, kind, lang.translate_time(n, unit, false));
+                }
+            });
+        });
+        ui.separator();
+        if let Some(dir) = self.logs_dir.clone() {
+            if ui.button(tr("308", "Open log file")).clicked() {
+                let file = tcp_core::format::get_log_file_name(&dir, log.separate_type.delphi_index());
+                if let Err(e) = crate::shell::open_path(&file) {
+                    self.notice = Some(e.to_string());
+                }
+                ui.close();
+            }
+            if ui.button(tr("601", "Go to logs folder")).clicked() {
+                let _ = std::fs::create_dir_all(&dir);
+                if let Err(e) = crate::shell::open_path(&dir) {
+                    self.notice = Some(e.to_string());
+                }
+                ui.close();
+            }
+        }
+        if log != before {
+            self.store_log_settings(log, false);
+        }
+    }
+
+    /// Log options changed outside the Options panel. Tor options (level, safe logging)
+    /// go through a normal apply (torrc + reload, as Delphi's `SETCONF`); the rest is
+    /// saved as interface settings.
+    fn store_log_settings(&mut self, log: tcp_core::settings::LogSettings, torrc: bool) {
+        self.views.options.applied.log = log.clone();
+        self.views.options.draft.log = log;
+        self.sync_window_from_settings(None);
+        let settings = Box::new(self.views.options.applied.clone());
+        self.commands.push(if torrc {
+            AppCommand::ApplySettings(settings)
+        } else {
+            AppCommand::SaveUiSettings(settings)
+        });
+    }
+
     fn panel_menu(&mut self, ui: &mut egui::Ui, panel: Panel) {
         if ui.button(panel.label()).clicked() {
             self.commands.push(AppCommand::ShowPanel(panel));
@@ -507,10 +621,7 @@ impl App {
                     tr("526", "Country filter"),
                 );
             }
-            Panel::Log => {
-                ui.checkbox(&mut self.views.log.autoscroll, tr("294", "Autoscroll"));
-                ui.checkbox(&mut self.views.log.word_wrap, tr("300", "Word wrap"));
-            }
+            Panel::Log => self.log_menu(ui),
             Panel::Status => {
                 ui.checkbox(&mut self.views.status.graph.download, tr("212", "Download"));
                 ui.checkbox(&mut self.views.status.graph.upload, tr("213", "Upload"));

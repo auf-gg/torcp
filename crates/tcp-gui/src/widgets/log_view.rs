@@ -72,6 +72,11 @@ impl LogView {
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
+        self.show_with(ui, |_| {});
+    }
+
+    /// As [`show`](Self::show), with caller controls appended to the toolbar.
+    pub fn show_with(&mut self, ui: &mut Ui, extra: impl FnOnce(&mut Ui)) {
         ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut self.autoscroll, tr("294", "Autoscroll"));
             ui.checkbox(&mut self.word_wrap, tr("300", "Word wrap"));
@@ -97,6 +102,7 @@ impl LogView {
                         .join("\n"),
                 );
             }
+            extra(ui);
         });
         let row_height = 23.0;
         let mut scroll = egui::ScrollArea::both()

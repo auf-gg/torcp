@@ -3,6 +3,7 @@
 pub mod app;
 pub mod demo;
 pub mod runtime;
+pub mod shell;
 pub mod i18n_shim;
 pub mod theme;
 pub mod tray;

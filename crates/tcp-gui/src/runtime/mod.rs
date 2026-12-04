@@ -561,11 +561,25 @@ impl Controller {
                     }
             }
             AppCommand::Extract { ids, format } => self.extract(&ids, format),
-            AppCommand::SaveUiSettings(main) => {
+            AppCommand::SaveUiSettings(ui) => {
                 let m = &mut self.settings.main;
-                m.minimize_on_event = main.minimize_on_event;
-                m.minimize_to_tray = main.minimize_to_tray;
-                m.stay_on_top = main.stay_on_top;
+                m.minimize_on_event = ui.main.minimize_on_event;
+                m.minimize_to_tray = ui.main.minimize_to_tray;
+                m.stay_on_top = ui.main.stay_on_top;
+                let log = &mut self.settings.log;
+                let reopen = (log.write_log_file, log.separate_type) != (ui.log.write_log_file, ui.log.separate_type);
+                log.auto_clear = ui.log.auto_clear;
+                log.auto_scroll = ui.log.auto_scroll;
+                log.word_wrap = ui.log.word_wrap;
+                log.use_lines_limit = ui.log.use_lines_limit;
+                log.lines_limit = ui.log.lines_limit;
+                log.log_auto_del_type = ui.log.log_auto_del_type;
+                log.scroll_bars = ui.log.scroll_bars;
+                log.separate_type = ui.log.separate_type;
+                log.write_log_file = ui.log.write_log_file;
+                if reopen && self.tor.is_some() {
+                    self.open_log_file();
+                }
                 self.save_settings();
             }
             AppCommand::ResetTotals => {
@@ -605,6 +619,7 @@ impl Controller {
         if !self.write_torrc() {
             return;
         }
+        self.prepare_logs();
         self.open_log_file();
         let (tx, rx) = mpsc::channel(256);
         let mut launch = TorLaunch::new(exe, self.paths.torrc_file.clone());
@@ -762,15 +777,25 @@ impl Controller {
 
     // ---- logs ------------------------------------------------------------------------
 
+    /// `TorLogFile := GetLogFileName(SeparateType)`; appended to while tor runs.
     fn open_log_file(&mut self) {
         self.log_file = None;
-        if !self.settings.log.write_log_file {
+        let log = &self.settings.log;
+        if !log.write_log_file || std::fs::create_dir_all(&self.paths.logs_dir).is_err() {
             return;
         }
-        let name = chrono_like_date();
-        let path = self.paths.logs_dir.join(format!("{name}.log"));
-        if std::fs::create_dir_all(&self.paths.logs_dir).is_ok() {
-            self.log_file = OpenOptions::new().create(true).append(true).open(path).ok();
+        let path = tcp_core::format::get_log_file_name(&self.paths.logs_dir, log.separate_type.delphi_index());
+        self.log_file = OpenOptions::new().create(true).append(true).open(path).ok();
+    }
+
+    /// `StartTor`: `DeleteFiles(LogsDir + '*.log', LogAutoDelHours * 3600)` and `miAutoClear`.
+    fn prepare_logs(&mut self) {
+        if let Some(hours) = self.settings.log.log_auto_del_type.hours() {
+            self.log_file = None;
+            tcp_core::paths::delete_old_files(&self.paths.logs_dir, "log", Duration::from_secs(hours * 3600));
+        }
+        if self.settings.log.auto_clear {
+            self.emit(AppEvent::ClearLog);
         }
     }
 
@@ -1418,10 +1443,6 @@ fn strip_tor_prefix(line: &str) -> &str {
 
 fn clock_time(at: SystemTime) -> String {
     chrono::DateTime::<chrono::Local>::from(at).format("%H:%M:%S").to_string()
-}
-
-fn chrono_like_date() -> String {
-    chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
 async fn recv_opt<T>(rx: &mut Option<mpsc::Receiver<T>>) -> Option<T> {

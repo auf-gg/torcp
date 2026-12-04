@@ -145,6 +145,16 @@ fn byte_format_natural_sort_plural_and_downsample() -> Result<(), Box<dyn std::e
         get_log_file_name_at(Path::new("logs"), 3, date),
         Path::new("logs/2026-12-04.log")
     );
+    // Friday 1 Jan 2027 is in the last ISO week of December; Wednesday 31 Mar 2027 in
+    // the first week of April (Delphi WeekOfTheMonth).
+    let week = |d: &str| {
+        let date = chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").unwrap();
+        get_log_file_name_at(Path::new(""), 2, date)
+    };
+    assert_eq!(week("2027-01-01"), Path::new("2027-01-5W.log"));
+    assert_eq!(week("2027-03-31"), Path::new("2027-03-1W.log"));
+    assert_eq!(week("2027-03-29"), Path::new("2027-03-1W.log"));
+    assert_eq!(week("2027-03-28"), Path::new("2027-03-4W.log"));
     Ok(())
 }
 
@@ -262,4 +272,24 @@ fn paths_lock_atomic_replacement_and_private_permissions() -> Result<(), Box<dyn
     assert!(!is_directory_writable(&dir.join("does-not-exist")));
     fs::remove_dir_all(dir)?;
     Ok(())
+}
+
+#[test]
+fn delete_old_files_honours_age_and_extension() {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("tcp-logs-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+    for name in ["old.log", "new.log", "old.txt"] {
+        fs::write(dir.join(name), b"x").unwrap();
+    }
+    for name in ["old.log", "old.txt"] {
+        fs::File::options().write(true).open(dir.join(name)).unwrap().set_modified(old).unwrap();
+    }
+    let hour = std::time::Duration::from_secs(3600);
+    assert_eq!(tcp_core::paths::delete_old_files(&dir, "log", hour), 1);
+    assert!(dir.join("new.log").exists() && dir.join("old.txt").exists());
+    assert_eq!(tcp_core::paths::delete_old_files(&dir, "log", std::time::Duration::ZERO), 1);
+    assert!(!dir.join("new.log").exists());
+    fs::remove_dir_all(&dir).unwrap();
 }

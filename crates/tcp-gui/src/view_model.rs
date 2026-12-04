@@ -96,6 +96,8 @@ pub enum AppEvent {
     /// The runtime changed settings itself (node lists, hashed password…): refresh the
     /// Options panel's applied state and draft.
     SettingsChanged(Box<tcp_core::settings::Settings>),
+    /// `miAutoClear`: tor is starting and the log view should be emptied.
+    ClearLog,
     /// Text for the clipboard and a short confirmation.
     Clipboard { text: String, note: String },
     /// Scanner progress text; `None` = no scan running.
@@ -140,8 +142,9 @@ pub enum AppCommand {
     DestroyExitCircuits,
     /// `miResetTotalsCounter`.
     ResetTotals,
-    /// Interface-only `Main` settings changed outside the Options panel (window menu).
-    SaveUiSettings(Box<tcp_core::settings::MainSettings>),
+    /// Interface-only settings changed outside the Options panel (window and panel
+    /// menus); the runtime copies only those fields, never options that reach torrc.
+    SaveUiSettings(Box<tcp_core::settings::Settings>),
     /// `InsertExtractMenu`/`ExtractDataClick`: copy relay data in a format.
     Extract {
         ids: Vec<String>,
