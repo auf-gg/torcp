@@ -128,6 +128,7 @@ struct Controller {
     /// A bridge was marked dead by `CheckDirFetches`: re-apply bridges (`BridgesRecalculate`).
     bridges_recalculate: bool,
     last_bridges_apply: std::time::Instant,
+    last_circuits_publish: std::time::Instant,
     /// `Routers/CurrentFilter` as last set by the Relays panel.
     relay_filter_state: RoutersFilterState,
     /// `LastNewDescriptorsDate`: mtime of `cached-descriptors.new` at the last load.
@@ -189,6 +190,7 @@ impl Controller {
             bridges_recalculate: false,
             last_bridges_apply: std::time::Instant::now(),
             relay_filter_state,
+            last_circuits_publish: std::time::Instant::now(),
             new_descriptors_date: None,
         }
     }
@@ -207,7 +209,7 @@ impl Controller {
 
     async fn run(&mut self, mut commands: mpsc::UnboundedReceiver<Message>) {
         self.startup().await;
-        let mut tick = tokio::time::interval(Duration::from_millis(1000));
+        let mut tick = tokio::time::interval(Duration::from_millis(500));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tokio::select! {
@@ -674,6 +676,22 @@ impl Controller {
                         self.notice(format!("CLOSESTREAM: {e}"));
                     }
             }
+            AppCommand::CloseCircuitStreams(circuit) => {
+                let ids: Vec<String> = self
+                    .circuits
+                    .streams
+                    .iter()
+                    .filter(|(_, s)| s.circuit_id == circuit)
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                if !ids.is_empty()
+                    && let Some(control) = self.control.clone()
+                    && let Err(e) = control.close_streams(&ids).await
+                {
+                    self.notice(format!("CLOSESTREAM: {e}"));
+                }
+            }
+            AppCommand::RefreshCircuits => self.publish_circuits(),
             AppCommand::Extract { ids, format } => self.extract(&ids, format),
             AppCommand::SaveUiSettings(ui) => {
                 let m = &mut self.settings.main;
@@ -712,6 +730,30 @@ impl Controller {
                 r.default_filter = u.default_filter.clone();
                 if flags_hint {
                     self.relays_dirty = true;
+                }
+                let (c, u) = (&mut self.settings.circuits, &ui.circuits);
+                let events = (c.show_circuits_traffic, c.show_streams_traffic) != (u.show_circuits_traffic, u.show_streams_traffic);
+                let redraw = (c.show_port_along_with_ip, c.circuits_show_flags_hint) != (u.show_port_along_with_ip, u.circuits_show_flags_hint);
+                c.select_exit_circuit_when_it_changes = u.select_exit_circuit_when_it_changes;
+                c.show_circuits_traffic = u.show_circuits_traffic;
+                c.show_streams_traffic = u.show_streams_traffic;
+                c.show_streams_info = u.show_streams_info;
+                c.circuits_show_flags_hint = u.circuits_show_flags_hint;
+                c.show_port_along_with_ip = u.show_port_along_with_ip;
+                c.update_interval = u.update_interval;
+                if redraw {
+                    self.circuits_dirty = true;
+                }
+                // ShowTrafficSelect: subscribe to CIRC_BW / STREAM_BW only when shown.
+                if events && let Some(control) = self.control.clone() {
+                    let list = tcp_tor::control::control_events(
+                        self.settings.server.server_mode != tcp_core::settings::ServerMode::Disabled,
+                        self.settings.circuits.show_circuits_traffic,
+                        self.settings.circuits.show_streams_traffic,
+                    );
+                    if let Err(e) = control.command(format!("SETEVENTS {} NEWCONSENSUS", list.join(" "))).await {
+                        self.notice(format!("SETEVENTS: {e}"));
+                    }
                 }
                 if reopen && self.tor.is_some() {
                     self.open_log_file();
@@ -982,6 +1024,11 @@ impl Controller {
                     self.circuits_dirty = true;
                 }
                 if let Some(exit) = changes.user_stream_exit {
+                    if self.settings.circuits.select_exit_circuit_when_it_changes
+                        && self.circuits.exit_circuit.as_ref() != Some(&exit.circuit_id)
+                    {
+                        self.emit(AppEvent::SelectCircuit(exit.circuit_id.clone()));
+                    }
                     self.circuits.exit_circuit = Some(exit.circuit_id.clone());
                     if let Some(fp) = exit.exit_fingerprint {
                         self.show_exit(&fp);
@@ -1567,12 +1614,15 @@ impl Controller {
 
     fn publish_circuits(&mut self) {
         self.circuits_dirty = false;
+        self.last_circuits_publish = std::time::Instant::now();
         let revision = self.next_revision();
         let c = &self.settings.circuits;
         let view = rows::CircuitView {
             purpose_filter: c.purpose_filter.0,
             hide_without_streams: c.hide_circuits_without_streams,
             always_show_exit: c.always_show_exit_circuit,
+            port_with_ip: c.show_port_along_with_ip,
+            flags_hint: c.circuits_show_flags_hint,
         };
         let (rows, details) = rows::circuit_rows(&self.circuits, &self.db, &self.geoip, view);
         self.emit(AppEvent::CircuitDetails(details));
@@ -1580,7 +1630,12 @@ impl Controller {
     }
 
     async fn tick(&mut self) {
-        if self.circuits_dirty {
+        // miCircuitsUpdateSpeed: 500/1000/4000 ms, 0 = only "Refresh".
+        let interval = self.settings.circuits.update_interval;
+        if self.circuits_dirty
+            && interval > 0
+            && self.last_circuits_publish.elapsed() >= Duration::from_millis(interval as u64)
+        {
             self.publish_circuits();
         }
         self.scan_progress_tick();

@@ -81,41 +81,6 @@ de = "Integrierte Brücken"
 es = "Puentes integrados"
 zh = "内置网桥"
 
-["circ.always_exit"]
-en = "Always show the exit circuit"
-ru = "Всегда показывать выходную цепочку"
-de = "Exit-Kette immer anzeigen"
-es = "Mostrar siempre el circuito de salida"
-zh = "始终显示出口链"
-
-["circ.filter"]
-en = "Circuit filter"
-ru = "Фильтр цепочек"
-de = "Kettenfilter"
-es = "Filtro de circuitos"
-zh = "链过滤器"
-
-["circ.hide_empty"]
-en = "Hide circuits without streams"
-ru = "Скрывать цепочки без соединений"
-de = "Ketten ohne Verbindungen ausblenden"
-es = "Ocultar circuitos sin conexiones"
-zh = "隐藏没有连接的链"
-
-["close_exit_circuits"]
-en = "Close all exit circuits"
-ru = "Закрыть все выходные цепочки"
-de = "Alle Exit-Ketten schließen"
-es = "Cerrar todos los circuitos de salida"
-zh = "关闭所有出口链"
-
-["close_streams"]
-en = "Close streams"
-ru = "Закрыть соединения"
-de = "Verbindungen schließen"
-es = "Cerrar conexiones"
-zh = "关闭连接"
-
 ["col.id"]
 en = "ID"
 ru = "ID"

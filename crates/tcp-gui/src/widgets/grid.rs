@@ -22,6 +22,9 @@ pub struct GridColumn {
     pub kind: DataType,
     pub align: Align,
     pub width: f32,
+    /// Index of the row cell shown in this column; `None` = the column's position.
+    /// Lets a caller drop columns without re-building the rows.
+    pub field: Option<usize>,
 }
 
 impl GridColumn {
@@ -35,7 +38,12 @@ impl GridColumn {
                 Align::LEFT
             },
             width,
+            field: None,
         }
+    }
+
+    fn cell<'r>(&self, row: &'r GridRow, position: usize) -> Option<&'r GridCell> {
+        row.cells.get(self.field.unwrap_or(position))
     }
 }
 
@@ -197,8 +205,8 @@ impl GridState {
             let index = self.sort.column;
             self.order.sort_by(|&a, &b| {
                 let ordering = compare_cells(
-                    rows[a].cells.get(index),
-                    rows[b].cells.get(index),
+                    column.cell(&rows[a], index),
+                    column.cell(&rows[b], index),
                     column.kind,
                 );
                 if self.sort.direction == SortDirection::Desc {
@@ -344,7 +352,7 @@ impl DataGrid<'_> {
                                 row.set_selected(state.selected.contains(&data.id));
                                 for (col, column) in self.columns.iter().enumerate() {
                                     let (_, cell_response) = row.col(|ui| {
-                                        if let Some(cell) = data.cells.get(col) {
+                                        if let Some(cell) = column.cell(data, col) {
                                             ui.with_layout(
                                                 if column.align == Align::RIGHT {
                                                     Layout::right_to_left(Align::Center)
@@ -489,9 +497,9 @@ impl DataGrid<'_> {
                     if let Some(found) = (0..ids.len())
                         .map(|offset| (current + offset) % ids.len())
                         .find(|&index| {
-                            self.rows[state.order[index]]
-                                .cells
+                            self.columns
                                 .get(state.find_column)
+                                .and_then(|column| column.cell(&self.rows[state.order[index]], state.find_column))
                                 .is_some_and(|c| {
                                     c.text.to_lowercase().starts_with(&state.find_text)
                                 })

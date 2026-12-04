@@ -275,6 +275,10 @@ pub struct CircuitView {
     pub purpose_filter: u32,
     pub hide_without_streams: bool,
     pub always_show_exit: bool,
+    /// `miShowPortAlongWithIp`.
+    pub port_with_ip: bool,
+    /// `miCircuitsShowFlagsHint`: flag names under the fingerprint hint.
+    pub flags_hint: bool,
 }
 
 pub fn circuit_rows(
@@ -300,7 +304,7 @@ pub fn circuit_rows(
             continue;
         }
         rows.push(circuit_row(id, c, streams.len(), label));
-        details.insert(id.clone(), circuit_detail(c, &streams, db, geoip));
+        details.insert(id.clone(), circuit_detail(c, &streams, db, geoip, view));
     }
     (rows, details)
 }
@@ -346,6 +350,7 @@ fn circuit_detail(
     streams: &[(&String, &StreamInfo)],
     db: &RouterDb,
     geoip: &GeoIpDb,
+    view: CircuitView,
 ) -> CircuitDetail {
     let path = c
         .nodes
@@ -354,8 +359,15 @@ fn circuit_detail(
             Some(r) => GridRow {
                 id: fp.clone(),
                 cells: vec![
-                    GridCell { hint: fp.clone(), ..text(r.name.clone()) },
-                    text(r.ipv4.map(|ip| ip.to_string()).unwrap_or_default()),
+                    GridCell {
+                        hint: if view.flags_hint { format!("{fp}\n\n{}", flags_hint(r.flags)) } else { fp.clone() },
+                        ..text(r.name.clone())
+                    },
+                    text(match r.ipv4 {
+                        Some(ip) if view.port_with_ip => format!("{ip}:{}", r.ipv4_port),
+                        Some(ip) => ip.to_string(),
+                        None => String::new(),
+                    }),
                     country_cell(&router_country(db, geoip, r)),
                     size_cell(u64::from(r.bandwidth) * 1024),
                     ping_cell(router_ping(db, r)),
@@ -426,7 +438,13 @@ mod tests {
             ids.sort();
             ids
         };
-        let all = CircuitView { purpose_filter: 262_143, hide_without_streams: false, always_show_exit: true };
+        let all = CircuitView {
+            purpose_filter: 262_143,
+            hide_without_streams: false,
+            always_show_exit: true,
+            port_with_ip: false,
+            flags_hint: false,
+        };
         assert_eq!(ids(all), ["1", "2", "3"]);
         // Only internal circuits: the exit circuit stays visible when "always show" is on.
         let internal = CircuitView { purpose_filter: 2, ..all };

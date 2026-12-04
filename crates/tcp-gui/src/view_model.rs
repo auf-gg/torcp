@@ -98,6 +98,8 @@ pub enum AppEvent {
     SettingsChanged(Box<tcp_core::settings::Settings>),
     /// `miAutoClear`: tor is starting and the log view should be emptied.
     ClearLog,
+    /// `miSelectExitCircuitWhenItChanges`: the new exit circuit to select.
+    SelectCircuit(String),
     /// "Change node lists" menu data for one relay.
     NodeMenu(Box<tcp_core::routers::NodeMenu>),
     /// Text for the clipboard and a short confirmation.
@@ -140,6 +142,10 @@ pub enum AppCommand {
     },
     /// `miDestroyStreams`: close the given stream ids.
     CloseStreams(Vec<String>),
+    /// `miDestroyStreams`: close every connection of a circuit.
+    CloseCircuitStreams(String),
+    /// `miCircuitsUpdateNow`.
+    RefreshCircuits,
     /// `miDestroyExitCircuits`.
     DestroyExitCircuits,
     /// `miResetTotalsCounter`.

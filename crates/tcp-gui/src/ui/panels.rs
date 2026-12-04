@@ -58,12 +58,23 @@ pub(crate) fn grid(
             ui.close();
         }
         if menu == GridMenu::Circuits {
-            if ui.button(tr("524", "Close circuit")).clicked() {
-                commands.push(AppCommand::CloseCircuit(row.id.clone()));
-                ui.close();
-            }
-            if ui.button(tr("gui.close_exit_circuits", "Close all exit circuits")).clicked() {
-                commands.push(AppCommand::DestroyExitCircuits);
+            // miCircuitsDestroy: the circuit, its connections, all exit circuits.
+            ui.menu_button(tr("524", "Destroy"), |ui| {
+                if ui.button(tr("527", "Circuit")).clicked() {
+                    commands.push(AppCommand::CloseCircuit(row.id.clone()));
+                    ui.close();
+                }
+                if ui.button(tr("528", "Connections")).clicked() {
+                    commands.push(AppCommand::CloseCircuitStreams(row.id.clone()));
+                    ui.close();
+                }
+                if ui.button(tr("529", "All exit circuits")).clicked() {
+                    commands.push(AppCommand::DestroyExitCircuits);
+                    ui.close();
+                }
+            });
+            if ui.button(tr("284", "Refresh")).clicked() {
+                commands.push(AppCommand::RefreshCircuits);
                 ui.close();
             }
         }
@@ -72,12 +83,26 @@ pub(crate) fn grid(
             super::relays::extract_menu(ui, &ids, commands);
             super::relays::node_menu(ui, ids, commands);
         }
-        if menu == GridMenu::Streams && ui.button(tr("gui.close_streams", "Close streams")).clicked() {
+        if menu == GridMenu::Streams && ui.button(tr("524", "Destroy")).clicked() {
             let ids = if selected.contains(&row.id) { selected.clone() } else { vec![row.id.clone()] };
             commands.push(AppCommand::CloseStreams(ids));
             ui.close();
         }
     });
+}
+
+/// Drops the traffic columns when their counters are off; the others keep their cells.
+fn hide_traffic(cols: &mut Vec<GridColumn>, show: bool, indexes: &[usize]) {
+    for (i, col) in cols.iter_mut().enumerate() {
+        col.field = Some(i);
+    }
+    if !show {
+        let mut i = 0;
+        cols.retain(|_| {
+            i += 1;
+            !indexes.contains(&(i - 1))
+        });
+    }
 }
 
 pub fn status(
@@ -197,7 +222,14 @@ fn sync_selected_circuit(state: &mut CircuitsViewState) {
     state.details.replace(detail.info, revision);
 }
 
-pub fn circuits(ui: &mut Ui, state: &mut CircuitsViewState, commands: &mut Vec<AppCommand>) {
+/// `paCircuits`. `options` hides traffic columns and the connection details as
+/// `miShowCircuitsTraffic`, `miShowStreamsTraffic` and `miShowStreamsInfo` do.
+pub fn circuits(
+    ui: &mut Ui,
+    state: &mut CircuitsViewState,
+    options: &tcp_core::settings::CircuitsSettings,
+    commands: &mut Vec<AppCommand>,
+) {
     use DataType::*;
     sync_selected_circuit(state);
     ui.label(format!(
@@ -211,13 +243,14 @@ pub fn circuits(ui: &mut Ui, state: &mut CircuitsViewState, commands: &mut Vec<A
     let width = ui.available_width();
     ui.horizontal_top(|ui| {
         ui.allocate_ui(egui::vec2(width * 0.29, height), |ui| {
-            let cols = columns(&[
+            let mut cols = columns(&[
                 ("gui.col.id", "ID", Integer, 40.0),
                 ("gui.col.purpose", "Purpose", Text, 120.0),
                 ("212", "↓ DL", Size, 75.0),
                 ("213", "↑ UL", Size, 75.0),
                 ("528", "Streams", Integer, 55.0),
             ]);
+            hide_traffic(&mut cols, options.show_circuits_traffic, &[2, 3]);
             grid(ui, "circuits", &mut state.circuits, &cols, commands, GridMenu::Circuits);
         });
         ui.separator();
@@ -238,24 +271,30 @@ pub fn circuits(ui: &mut Ui, state: &mut CircuitsViewState, commands: &mut Vec<A
                 );
             });
             ui.add_space(6.0);
-            ui.allocate_ui(egui::vec2(ui.available_width(), height * 0.38), |ui| {
-                let cols = columns(&[
+            let streams_height = if options.show_streams_info { 0.38 } else { 0.64 };
+            ui.allocate_ui(egui::vec2(ui.available_width(), height * streams_height), |ui| {
+                let mut cols = columns(&[
                     ("330", "Target address", Text, 250.0),
                     ("327", "Circuit", Integer, 60.0),
                     ("212", "↓ DL", Size, 80.0),
                     ("213", "↑ UL", Size, 80.0),
                 ]);
+                hide_traffic(&mut cols, options.show_streams_traffic, &[2, 3]);
                 grid(ui, "streams", &mut state.streams, &cols, commands, GridMenu::Streams);
             });
+            if !options.show_streams_info {
+                return;
+            }
             ui.add_space(6.0);
             ui.allocate_ui(egui::vec2(ui.available_width(), height * 0.24), |ui| {
-                let cols = columns(&[
+                let mut cols = columns(&[
                     ("544", "Source", Text, 130.0),
                     ("545", "Destination", Text, 150.0),
                     ("151", "Type", Text, 90.0),
                     ("212", "↓ DL", Size, 80.0),
                     ("213", "↑ UL", Size, 80.0),
                 ]);
+                hide_traffic(&mut cols, options.show_streams_traffic, &[3, 4]);
                 grid(
                     ui,
                     "stream-info",

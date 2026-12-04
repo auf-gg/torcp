@@ -274,6 +274,12 @@ impl App {
                 AppEvent::Command(command) => self.commands.push(command),
                 AppEvent::Scan(text) => self.views.relays.scan = text,
                 AppEvent::ClearLog => self.views.log.lines.clear(),
+                AppEvent::SelectCircuit(id) => {
+                    let state = &mut self.views.circuits.circuits.state;
+                    state.selected.clear();
+                    state.selected.insert(id.clone());
+                    state.focus = Some(id);
+                }
                 AppEvent::NodeMenu(menu) => ctx.data_mut(|d| {
                     d.insert_temp(crate::ui::relays::NODE_MENU.0, *menu);
                 }),
@@ -386,7 +392,10 @@ impl App {
                     Panel::Options => self.views.options.show(ui, &mut self.commands),
                     Panel::Log => self.log_panel(ui),
                     Panel::Status => panels::status(ui, &mut self.views.status.graph, self.samples.make_contiguous(), &self.status),
-                    Panel::Circuits => panels::circuits(ui, &mut self.views.circuits, &mut self.commands),
+                    Panel::Circuits => {
+                        let options = &self.views.options.applied.circuits;
+                        panels::circuits(ui, &mut self.views.circuits, options, &mut self.commands);
+                    }
                     Panel::Relays => {
                         let before = self.views.options.applied.clone();
                         let mut settings = before.clone();
@@ -605,6 +614,31 @@ impl App {
                 }
             });
         });
+    }
+
+    /// `miCircuitOptions`: what the Circuits panel shows and how often it refreshes.
+    fn circuit_options_menu(&mut self, ui: &mut egui::Ui) {
+        let before = self.views.options.applied.circuits.clone();
+        let mut c = before.clone();
+        ui.menu_button(tr("107", "Settings"), |ui| {
+            ui.checkbox(&mut self.views.circuits.circuits.state.scroll_top_on_sort, tr("160", "Scroll to top on sort"));
+            ui.checkbox(&mut c.select_exit_circuit_when_it_changes, tr("533", "Select exit circuit when it changes"));
+            ui.separator();
+            ui.checkbox(&mut c.show_circuits_traffic, tr("534", "Show circuits traffic"));
+            ui.checkbox(&mut c.show_streams_traffic, tr("535", "Show connections traffic"));
+            ui.checkbox(&mut c.show_streams_info, tr("536", "Show connections details"));
+            ui.separator();
+            ui.checkbox(&mut c.circuits_show_flags_hint, tr("568", "Show flag hints on mouse hover"));
+            ui.checkbox(&mut c.show_port_along_with_ip, tr("611", "Show port along with relay IP address"));
+            ui.menu_button(tr("537", "Update rate"), |ui| {
+                for (ms, id, text) in [(500, "538", "High"), (1000, "539", "Normal"), (4000, "540", "Low"), (0, "541", "Update manually")] {
+                    ui.radio_value(&mut c.update_interval, ms, tr(id, text));
+                }
+            });
+        });
+        if c != before {
+            self.store_ui(|s| s.circuits = c.clone(), false);
+        }
     }
 
     /// `mnRouters`: reset filters, options and clearing the node lists.
@@ -867,22 +901,30 @@ impl App {
                 }
             }
             Panel::Circuits => {
-                ui.checkbox(
-                    &mut self.views.circuits.circuits.state.scroll_top_on_sort,
-                    tr("160", "Scroll to top on sort"),
-                );
+                if ui.button(tr("284", "Refresh")).clicked() {
+                    self.commands.push(AppCommand::RefreshCircuits);
+                    ui.close();
+                }
                 ui.separator();
+                self.circuit_options_menu(ui);
                 let c = &mut self.views.options.applied.circuits;
                 let mut mask = c.purpose_filter.0;
                 let mut hide = c.hide_circuits_without_streams;
                 let mut always = c.always_show_exit_circuit;
-                let mut changed = ui.checkbox(&mut hide, tr("gui.circ.hide_empty", "Hide circuits without streams")).changed();
-                changed |= ui.checkbox(&mut always, tr("gui.circ.always_exit", "Always show the exit circuit")).changed();
-                ui.menu_button(tr("gui.circ.filter", "Circuit filter"), |ui| {
+                let mut changed = ui.checkbox(&mut hide, tr("531", "Hide circuits without connections")).changed();
+                changed |= ui.checkbox(&mut always, tr("532", "Always show last exit circuit")).changed();
+                ui.menu_button(tr("526", "Filters"), |ui| {
                     for (bit, id) in crate::runtime::CIRCUIT_CATEGORIES {
                         let mut on = mask & bit != 0;
                         if ui.checkbox(&mut on, tr(id, id)).changed() {
                             mask = if on { mask | bit } else { mask & !bit };
+                            changed = true;
+                        }
+                    }
+                    ui.separator();
+                    for (all, id, text) in [(true, "368", "Select All"), (false, "369", "Unselect All")] {
+                        if ui.button(tr(id, text)).clicked() {
+                            mask = if all { crate::runtime::CIRCUIT_CATEGORIES.iter().fold(0, |m, (bit, _)| m | bit) } else { 0 };
                             changed = true;
                         }
                     }
