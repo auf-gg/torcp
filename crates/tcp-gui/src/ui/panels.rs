@@ -94,7 +94,15 @@ pub fn status(
                     bytes(status.received),
                     bytes(status.sent),
                 ),
-            ] {
+            ]
+            .into_iter()
+            .chain(status.totals.map(|t| {
+                let since = chrono::DateTime::from_timestamp(t.since, 0)
+                    .map(|d| d.with_timezone(&chrono::Local).format("%d.%m.%Y").to_string())
+                    .unwrap_or_default();
+                (format!("{} ({since})", tr("203", "Total")), bytes(t.received), bytes(t.sent))
+            }))
+            {
                 ui.group(|ui| {
                     ui.set_min_width(145.0);
                     ui.strong(label);

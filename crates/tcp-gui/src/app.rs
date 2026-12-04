@@ -451,6 +451,11 @@ impl App {
             Panel::Status => {
                 ui.checkbox(&mut self.views.status.graph.download, tr("212", "Download"));
                 ui.checkbox(&mut self.views.status.graph.upload, tr("213", "Upload"));
+                ui.separator();
+                if ui.button(tr("487", "Reset traffic counter")).clicked() {
+                    self.commands.push(AppCommand::ResetTotals);
+                    ui.close();
+                }
             }
             Panel::Options => {
                 if ui.button(tr("116", "Cancel changes")).clicked() {

@@ -34,6 +34,7 @@ impl DemoSource {
             socks: "127.0.0.1:9050".into(),
             http: String::new(),
             exit_chain: String::new(),
+            totals: None,
         };
         let source = Self {
             sink,

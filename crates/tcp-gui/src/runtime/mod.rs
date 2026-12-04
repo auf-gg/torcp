@@ -105,6 +105,10 @@ struct Controller {
     stopping: bool,
     tor_version: Option<String>,
     last_bandwidth: Option<(u64, u64)>,
+    /// Session counters already added to the all-time totals.
+    totals_seen: (u64, u64),
+    totals_dirty: bool,
+    last_totals_save: std::time::Instant,
     exit_proxy: Option<ExitProxyHandle>,
     exit_rx: Option<mpsc::Receiver<ExitProxyEvent>>,
     schedule: tcp_tor::scanner::ScanSchedule,
@@ -156,6 +160,9 @@ impl Controller {
             stopping: false,
             tor_version: None,
             last_bandwidth: None,
+            totals_seen: (0, 0),
+            totals_dirty: false,
+            last_totals_save: std::time::Instant::now(),
             exit_proxy: None,
             exit_rx: None,
             schedule: tcp_tor::scanner::ScanSchedule::new(),
@@ -222,6 +229,7 @@ impl Controller {
     // ---- startup / settings -------------------------------------------------------
 
     async fn startup(&mut self) {
+        self.refresh_totals_status();
         self.status.socks = self.socks_text();
         self.status.http = self.http_text();
         self.publish_status();
@@ -361,7 +369,17 @@ impl Controller {
     }
 
     async fn apply_new_settings(&mut self, settings: Settings) {
+        // The runtime owns the traffic totals and scan dates; the GUI copy may be stale.
+        let status = self.settings.status.clone();
+        let scanner = self.settings.scanner.clone();
         self.settings = settings;
+        self.settings.status.total_dl = status.total_dl;
+        self.settings.status.total_ul = status.total_ul;
+        self.settings.status.total_start_date = status.total_start_date;
+        self.settings.scanner.last_full_scan_date = scanner.last_full_scan_date;
+        self.settings.scanner.last_partial_scan_date = scanner.last_partial_scan_date;
+        self.settings.scanner.last_partial_scans_counts = scanner.last_partial_scans_counts;
+        self.refresh_totals_status();
         self.load_node_lists();
         self.publish_relays();
         self.status.socks = self.socks_text();
@@ -527,6 +545,15 @@ impl Controller {
                         self.notice(format!("CLOSESTREAM: {e}"));
                     }
             }
+            AppCommand::ResetTotals => {
+                let st = &mut self.settings.status;
+                st.total_dl = 0;
+                st.total_ul = 0;
+                st.total_start_date = scan::now_unix();
+                self.save_settings();
+                self.refresh_totals_status();
+                self.publish_status();
+            }
             AppCommand::DestroyExitCircuits => {
                 if let Some(control) = self.control.clone()
                     && let Err(e) = control.destroy_exit_circuits(&self.circuits).await {
@@ -668,6 +695,7 @@ impl Controller {
         self.circuits.clear();
         self.circuits_dirty = true;
         self.last_bandwidth = None;
+        self.totals_seen = (0, 0);
         self.status.state = ConnectionState::Stopped;
         self.status.exit_ip.clear();
         self.status.country.clear();
@@ -836,6 +864,38 @@ impl Controller {
         }
     }
 
+    /// `TotalDL`/`TotalUL`: grow the all-time counter by the session delta.
+    fn add_totals(&mut self, read: u64, written: u64) {
+        let (seen_read, seen_written) = self.totals_seen;
+        // A new tor session restarts the counters from zero.
+        let (dr, dw) = if read < seen_read || written < seen_written {
+            (read, written)
+        } else {
+            (read - seen_read, written - seen_written)
+        };
+        self.totals_seen = (read, written);
+        let st = &mut self.settings.status;
+        if !st.enable_totals_counter || (dr == 0 && dw == 0) {
+            return;
+        }
+        if st.total_start_date == 0 {
+            st.total_start_date = scan::now_unix();
+        }
+        st.total_dl = st.total_dl.saturating_add(dr.min(i64::MAX as u64) as i64);
+        st.total_ul = st.total_ul.saturating_add(dw.min(i64::MAX as u64) as i64);
+        self.totals_dirty = true;
+        self.refresh_totals_status();
+    }
+
+    fn refresh_totals_status(&mut self) {
+        let st = &self.settings.status;
+        self.status.totals = st.enable_totals_counter.then(|| crate::view_model::Totals {
+            received: st.total_dl.max(0) as u64,
+            sent: st.total_ul.max(0) as u64,
+            since: st.total_start_date,
+        });
+    }
+
     fn bootstrap(&mut self, progress: u8) {
         if self.tor.is_none() {
             return;
@@ -871,6 +931,7 @@ impl Controller {
         if let Some(TorEvent::StatusClient(TorClientStatus::Bootstrap { progress, .. })) = snapshot.bootstrap {
             self.bootstrap(progress);
         }
+        self.add_totals(snapshot.session_read, snapshot.session_written);
         if (self.status.received, self.status.sent) != (snapshot.session_read, snapshot.session_written) {
             self.status.received = snapshot.session_read;
             self.status.sent = snapshot.session_written;
@@ -1062,6 +1123,11 @@ impl Controller {
         if self.auto_select_pending {
             self.auto_select_pending = false;
             self.auto_select().await;
+        }
+        if self.totals_dirty && self.last_totals_save.elapsed() >= Duration::from_secs(300) {
+            self.totals_dirty = false;
+            self.last_totals_save = std::time::Instant::now();
+            self.save_settings();
         }
         if self.bridges_recalculate && self.last_bridges_apply.elapsed() >= Duration::from_secs(10) {
             self.bridges_recalculate = false;

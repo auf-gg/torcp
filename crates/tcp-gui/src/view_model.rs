@@ -28,6 +28,16 @@ pub struct ClientStatus {
     pub http: String,
     /// Local exit-chain SOCKS listener while active (`StartExitChain`).
     pub exit_chain: String,
+    /// All-time traffic counter (`TotalDL`/`TotalUL`); `None` when disabled.
+    pub totals: Option<Totals>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Totals {
+    pub received: u64,
+    pub sent: u64,
+    /// Unix time the counter was started/reset (`TotalStartDate`).
+    pub since: i64,
 }
 
 impl Default for ClientStatus {
@@ -43,6 +53,7 @@ impl Default for ClientStatus {
             socks: String::new(),
             http: String::new(),
             exit_chain: String::new(),
+            totals: None,
         }
     }
 }
@@ -112,6 +123,8 @@ pub enum AppCommand {
     CloseStreams(Vec<String>),
     /// `miDestroyExitCircuits`.
     DestroyExitCircuits,
+    /// `miResetTotalsCounter`.
+    ResetTotals,
     /// `RoutersAutoSelectClick`.
     AutoSelect,
     NodeAction {
