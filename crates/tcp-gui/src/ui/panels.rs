@@ -138,6 +138,31 @@ pub fn status(
                 ui.label(format!("{}: {}", tr("593", "HTTP proxy"), or_disabled(&status.http)));
                 ui.end_row();
                 ui.label(format!("{}: {}", tr("709", "Exit chain"), or_disabled(&status.exit_chain)));
+                if let Some(server) = &status.server {
+                    let none = tr("260", "Not defined");
+                    let or_none = |s: &str| if s.is_empty() { none.clone() } else { s.to_owned() };
+                    ui.end_row();
+                    ui.label(format!("{}: {}", tr("gui.server.address", "Server address"), or_none(&server.address)));
+                    ui.horizontal(|ui| {
+                        ui.label(format!("{}: {}", tr("gui.server.fingerprint", "Fingerprint"), or_none(&server.fingerprint)));
+                        if !server.fingerprint.is_empty() && ui.small_button("⧉").clicked() {
+                            ui.ctx().copy_text(server.fingerprint.clone());
+                        }
+                    });
+                    if !server.bridge_line.is_empty() {
+                        ui.end_row();
+                        ui.horizontal(|ui| {
+                            ui.label(format!("{}: {}", tr("gui.server.bridge", "Bridge"), server.bridge_line));
+                            if ui.small_button("⧉").clicked() {
+                                ui.ctx().copy_text(server.bridge_line.clone());
+                            }
+                        });
+                    }
+                    if !server.upnp.is_empty() {
+                        ui.end_row();
+                        ui.label(format!("UPnP: {}", server.upnp));
+                    }
+                }
                 ui.end_row();
             });
     });

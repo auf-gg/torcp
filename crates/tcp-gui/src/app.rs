@@ -171,7 +171,7 @@ impl App {
                     if let Some(tray) = &self.tray {
                         tray.update(status.state);
                     }
-                    self.status = status;
+                    self.status = *status;
                 }
                 AppEvent::Rows {
                     kind,

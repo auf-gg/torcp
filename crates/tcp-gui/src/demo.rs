@@ -35,6 +35,7 @@ impl DemoSource {
             http: String::new(),
             exit_chain: String::new(),
             totals: None,
+            server: None,
         };
         let source = Self {
             sink,
@@ -43,7 +44,7 @@ impl DemoSource {
             last_sample: Instant::now(),
             sample_index: 0,
         };
-        let _ = source.sink.send(AppEvent::Status(source.status.clone()));
+        let _ = source.sink.send(AppEvent::Status(Box::new(source.status.clone())));
         for kind in [
             GridKind::Relays,
             GridKind::Countries,
@@ -105,7 +106,7 @@ impl DemoSource {
             }
             _ => {}
         }
-        let _ = self.sink.send(AppEvent::Status(self.status.clone()));
+        let _ = self.sink.send(AppEvent::Status(Box::new(self.status.clone())));
     }
 
     pub fn tick(&mut self) {
@@ -119,7 +120,7 @@ impl DemoSource {
             if progress == 100 {
                 self.started = None;
             }
-            let _ = self.sink.send(AppEvent::Status(self.status.clone()));
+            let _ = self.sink.send(AppEvent::Status(Box::new(self.status.clone())));
         }
         if self.last_sample.elapsed().as_secs() >= 1 {
             let value = if self.status.state == ConnectionState::Running {
@@ -132,7 +133,7 @@ impl DemoSource {
             self.status.received += u64::from(value.down);
             self.status.sent += u64::from(value.up);
             let _ = self.sink.send(AppEvent::Traffic(value));
-            let _ = self.sink.send(AppEvent::Status(self.status.clone()));
+            let _ = self.sink.send(AppEvent::Status(Box::new(self.status.clone())));
         }
     }
 }

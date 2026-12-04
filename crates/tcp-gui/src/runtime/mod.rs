@@ -111,6 +111,9 @@ struct Controller {
     last_totals_save: std::time::Instant,
     exit_proxy: Option<ExitProxyHandle>,
     exit_rx: Option<mpsc::Receiver<ExitProxyEvent>>,
+    server_address: String,
+    upnp_status: String,
+    server_info_pending: bool,
     schedule: tcp_tor::scanner::ScanSchedule,
     scanner: Option<tcp_tor::scanner::ScannerHandle>,
     scan_rx: Option<mpsc::Receiver<tcp_tor::scanner::ScanEvent>>,
@@ -165,6 +168,9 @@ impl Controller {
             last_totals_save: std::time::Instant::now(),
             exit_proxy: None,
             exit_rx: None,
+            server_address: String::new(),
+            upnp_status: String::new(),
+            server_info_pending: false,
             schedule: tcp_tor::scanner::ScanSchedule::new(),
             scanner: None,
             scan_rx: None,
@@ -189,7 +195,7 @@ impl Controller {
     }
 
     fn publish_status(&self) {
-        self.emit(AppEvent::Status(self.status.clone()));
+        self.emit(AppEvent::Status(Box::new(self.status.clone())));
     }
 
     async fn run(&mut self, mut commands: mpsc::UnboundedReceiver<Message>) {
@@ -386,6 +392,11 @@ impl Controller {
         self.status.http = self.http_text();
         if let Some(handle) = &self.exit_proxy {
             handle.set_list(exit_proxy_list(&self.settings));
+        }
+        if self.control.is_some() {
+            self.server_info_pending = true;
+        } else {
+            self.update_server_info();
         }
         if self.write_torrc() {
             self.save_settings();
@@ -687,6 +698,7 @@ impl Controller {
         }
         self.exit_rx = None;
         self.status.exit_chain.clear();
+        self.server_address.clear();
         self.process_rx = None;
         self.connect_rx = None;
         self.control = None;
@@ -913,6 +925,7 @@ impl Controller {
             if self.settings.network.use_exit_chain {
                 self.start_exit_chain_soon();
             }
+            self.server_info_pending = true;
             // First automatic scan check shortly after the consensus is loaded.
             self.last_auto_scan = std::time::Instant::now() - scan::AUTO_SCAN_CHECK + Duration::from_secs(15);
         }
@@ -972,9 +985,102 @@ impl Controller {
     }
 
     fn net_event(&mut self, event: NetEvent) {
-        if let NetEvent::CheckFinished(Err(e)) = event {
-            tracing::debug!("exit check failed: {e}");
+        match event {
+            NetEvent::CheckFinished(Err(e)) => tracing::debug!("exit check failed: {e}"),
+            NetEvent::DnsExternalAddress(Ok(ip)) => {
+                self.server_address = ip;
+                self.update_server_info();
+            }
+            NetEvent::DnsExternalAddress(Err(e)) => tracing::debug!("OpenDNS: {e}"),
+            NetEvent::PortForwarding(reports) => {
+                let ok = reports.iter().filter(|r| r.ok).count();
+                self.upnp_status = if reports.is_empty() {
+                    tr("gui.upnp.none", "no private interface or gateway")
+                } else {
+                    format!("{ok}/{} {}", reports.len(), tr("gui.upnp.mapped", "ports forwarded"))
+                };
+                self.update_server_info();
+            }
+            _ => {}
         }
+    }
+
+    /// `GetServerInfo`: external address (tor's guess or OpenDNS) and port forwarding.
+    async fn get_server_info(&mut self) {
+        let server = &self.settings.server;
+        if server.server_mode == tcp_core::settings::ServerMode::Disabled {
+            self.status.server = None;
+            return;
+        }
+        if server.use_open_dns && !server.use_open_dns_only_when_unknown {
+            self.net.query_dns_external_address();
+        } else if let Some(control) = self.control.clone() {
+            if let Ok(values) = control.get_info(&["address"]).await {
+                for v in values {
+                    if let InfoValue::Address(ip) = v {
+                        self.server_address = ip;
+                    }
+                }
+            }
+            if self.server_address.is_empty() && server.use_open_dns {
+                self.net.query_dns_external_address();
+            }
+        }
+        if server.use_upnp {
+            let interfaces = tcp_tor::net::interfaces::get_local_interfaces(false, true);
+            let transport_port = (server.server_mode == tcp_core::settings::ServerMode::Bridge
+                && !server.bridge_type.trim().is_empty())
+            .then_some(server.transport_port as u16);
+            self.net.init_port_forwarding(tcp_tor::net::PortForwardingRequest {
+                interfaces,
+                or_port: server.or_port as u16,
+                transport_port,
+                test: false,
+                tor_stopped: self.control.is_none(),
+                timeout: Duration::from_secs(10),
+            });
+        }
+        self.update_server_info();
+    }
+
+    /// `UpdateServerInfo`: fingerprint file, external address and the shareable bridge line.
+    fn update_server_info(&mut self) {
+        let server = &self.settings.server;
+        if server.server_mode == tcp_core::settings::ServerMode::Disabled {
+            self.status.server = None;
+            self.publish_status();
+            return;
+        }
+        let fingerprint = std::fs::read_to_string(self.paths.tor_data_dir.join("fingerprint"))
+            .ok()
+            .and_then(|t| t.split_whitespace().nth(1).map(str::to_owned))
+            .filter(|f| tcp_core::validate::valid_hash(f))
+            .unwrap_or_default();
+        let mut bridge_line = String::new();
+        if server.server_mode == tcp_core::settings::ServerMode::Bridge
+            && !fingerprint.is_empty()
+            && self.server_address.parse::<std::net::Ipv4Addr>().is_ok()
+        {
+            let transport = server.bridge_type.trim();
+            bridge_line = if transport.is_empty() {
+                format!("{}:{} {fingerprint}", self.server_address, server.or_port)
+            } else {
+                let mut line = format!("{transport} {}:{} {fingerprint}", self.server_address, server.transport_port);
+                if transport == "obfs4"
+                    && let Some(cert) = bridge_cert(&self.paths.tor_data_dir) {
+                        line.push(' ');
+                        line.push_str(&cert);
+                    }
+                line
+            };
+        }
+        self.status.server = Some(crate::view_model::ServerInfo {
+            address: self.server_address.clone(),
+            fingerprint,
+            bridge_line,
+            upnp: self.upnp_status.clone(),
+        });
+        self.publish_status();
     }
 
     // ---- exit chain (ExitProxy.pas / StartExitChain) ------------------------------------
@@ -1120,6 +1226,10 @@ impl Controller {
             self.relays_dirty = false;
             self.publish_relays();
         }
+        if self.server_info_pending {
+            self.server_info_pending = false;
+            self.get_server_info().await;
+        }
         if self.auto_select_pending {
             self.auto_select_pending = false;
             self.auto_select().await;
@@ -1174,6 +1284,12 @@ impl tcp_tor::control::DirFetchPolicy for DirPolicy<'_> {
         ip.parse::<IpAddr>()
             .is_ok_and(|ip| tcp_core::net::ip_in_reserved_ranges(ip, tcp_core::model::IpRangeType::Doc))
     }
+}
+
+/// `GetBridgeCert`: `cert=… iat-mode=…` from lyrebird's `obfs4_bridgeline.txt`.
+fn bridge_cert(data_dir: &std::path::Path) -> Option<String> {
+    let text = std::fs::read_to_string(data_dir.join("pt_state").join("obfs4_bridgeline.txt")).ok()?;
+    text.lines().rev().find_map(|line| line.find("cert=").map(|p| line[p..].trim().to_owned()))
 }
 
 fn exit_proxy_list(settings: &Settings) -> Vec<ExitProxyInfo> {
@@ -1301,5 +1417,33 @@ trait SettingsExt {
 impl SettingsExt for Settings {
     fn user_overrides_check_url(&self) -> String {
         "https://check.torproject.org".to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bridge_cert_reads_the_last_cert_line() {
+        let dir = std::env::temp_dir().join(format!("tcp-cert-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("pt_state")).unwrap();
+        std::fs::write(
+            dir.join("pt_state").join("obfs4_bridgeline.txt"),
+            "# comment\nBridge obfs4 <IP ADDRESS>:<PORT> <FINGERPRINT> cert=AbC+/x iat-mode=0\n",
+        )
+        .unwrap();
+        assert_eq!(bridge_cert(&dir).as_deref(), Some("cert=AbC+/x iat-mode=0"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(bridge_cert(&dir), None);
+    }
+
+    #[test]
+    fn tor_log_prefix_is_stripped() {
+        assert_eq!(
+            strip_tor_prefix("Dec 04 12:53:36.267 [notice] Bootstrapped 5% (conn)"),
+            "Bootstrapped 5% (conn)"
+        );
+        assert_eq!(strip_tor_prefix("plain text"), "plain text");
     }
 }

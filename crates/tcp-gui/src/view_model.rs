@@ -30,6 +30,18 @@ pub struct ClientStatus {
     pub exit_chain: String,
     /// All-time traffic counter (`TotalDL`/`TotalUL`); `None` when disabled.
     pub totals: Option<Totals>,
+    /// Relay/bridge mode details (`UpdateServerInfo`); `None` in client mode.
+    pub server: Option<ServerInfo>,
+}
+
+/// `lbServerExternalIp`, `lbFingerprint`, `lbBridge`, UPnP result.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerInfo {
+    pub address: String,
+    pub fingerprint: String,
+    /// Full bridge line to share (`miServerCopyBridgeIPv4.Hint`), bridge mode only.
+    pub bridge_line: String,
+    pub upnp: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -54,6 +66,7 @@ impl Default for ClientStatus {
             http: String::new(),
             exit_chain: String::new(),
             totals: None,
+            server: None,
         }
     }
 }
@@ -69,7 +82,7 @@ pub enum GridKind {
 }
 
 pub enum AppEvent {
-    Status(ClientStatus),
+    Status(Box<ClientStatus>),
     Rows {
         kind: GridKind,
         revision: u64,
