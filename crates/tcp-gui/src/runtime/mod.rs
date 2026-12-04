@@ -398,13 +398,17 @@ impl Controller {
         } else {
             self.update_server_info();
         }
-        if self.write_torrc() {
-            self.save_settings();
-            if let Some(control) = &self.control
-                && let Err(e) = control.signal("RELOAD").await {
-                    self.notice(format!("SIGNAL RELOAD: {e}"));
-                }
-        }
+        // Program settings are always kept; torrc is only rewritten when the tor
+        // options are valid (write_torrc already told the user why not). A rejected
+        // torrc also keeps tor from starting with stale or unsafe options.
+        let torrc_ok = self.write_torrc();
+        self.save_settings();
+        if torrc_ok
+            && let Some(control) = &self.control
+                && let Err(e) = control.signal("RELOAD").await
+            {
+                self.notice(format!("SIGNAL RELOAD: {e}"));
+            }
         self.publish_status();
     }
 

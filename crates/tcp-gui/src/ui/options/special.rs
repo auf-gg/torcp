@@ -28,6 +28,9 @@ pub fn handled(path: &str) -> bool {
 }
 
 pub fn before_fields(ui: &mut egui::Ui, tab: Tab, draft: &mut Settings) {
+    if tab == Tab::Other {
+        language(ui, draft);
+    }
     if tab == Tab::Filter {
         templates(ui, draft);
         country_filter(ui, draft);
@@ -425,6 +428,27 @@ fn transports(ui: &mut egui::Ui, draft: &mut Settings) {
             if ui.button(tr("gui.pt.reset", "Reset to defaults")).clicked() {
                 draft.transports = BuiltinDefaults::get().transports.clone();
             }
+        });
+    });
+}
+
+/// `cbxLanguage`: built-in and external language files.
+fn language(ui: &mut egui::Ui, draft: &mut Settings) {
+    let languages = tcp_core::i18n::available_languages(None).unwrap_or_default();
+    let current = languages
+        .iter()
+        .find(|(_, info)| i64::from(info.locale) == draft.main.language)
+        .map(|(_, info)| info.name.clone())
+        .unwrap_or_else(|| draft.main.language.to_string());
+    ui.group(|ui| {
+        ui.set_width(ui.available_width() - 8.0);
+        ui.horizontal(|ui| {
+            ui.label(tr("132", "Language"));
+            egui::ComboBox::from_id_salt("language").selected_text(current).show_ui(ui, |ui| {
+                for (_, info) in &languages {
+                    ui.selectable_value(&mut draft.main.language, i64::from(info.locale), &info.name);
+                }
+            });
         });
     });
 }

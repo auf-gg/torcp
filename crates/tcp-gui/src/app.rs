@@ -297,6 +297,7 @@ impl App {
                 }
                 AppCommand::ApplySettings(settings) => {
                     self.sync_window_from_settings(Some(ctx));
+                    crate::i18n_shim::apply_language(settings.main.language);
                     if let Some(sink) = &self.command_sink {
                         sink.send(AppCommand::ApplySettings(settings));
                     }

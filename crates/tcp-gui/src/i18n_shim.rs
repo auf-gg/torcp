@@ -2,6 +2,25 @@
 //! `tcp_core::i18n`, with the caller's default for IDs the catalogs don't have
 //! (`gui.*` port-only strings get Russian texts here).
 
+/// Language code (`ru`, `en`, …) for a Windows locale id stored in `Main/Language`.
+pub fn language_for_locale(locale: i64) -> String {
+    tcp_core::i18n::available_languages(None)
+        .ok()
+        .and_then(|langs| {
+            langs.into_iter().find(|(_, info)| i64::from(info.locale) == locale).map(|(code, _)| code)
+        })
+        .unwrap_or_else(|| "ru".to_owned())
+}
+
+/// Switches the global language if `locale` differs from the current one.
+pub fn apply_language(locale: i64) {
+    let code = language_for_locale(locale);
+    if tcp_core::i18n::current().code != code
+        && let Ok(lang) = tcp_core::i18n::Lang::select(&code, None) {
+            tcp_core::i18n::set_language(lang);
+        }
+}
+
 /// Translate `id`; fall back to `default` when the current language lacks it.
 pub fn tr(id: &str, default: &str) -> String {
     if let Some(rest) = id.strip_prefix("gui.") {
@@ -65,6 +84,7 @@ fn gui_ru(id: &str) -> Option<&'static str> {
         "copy_fingerprint" => "Копировать отпечаток",
         "exits" => "Выходы",
         "user" => "Логин",
+        "language" => "Язык интерфейса",
         "tpl" => "Шаблоны",
         "tpl.countries" => "Страны",
         "tpl.routers" => "Избранные узлы",

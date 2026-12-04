@@ -4,16 +4,6 @@
 use tcp_core::paths::Paths;
 use tcp_core::settings::Settings;
 
-fn language_code(locale: i64) -> &'static str {
-    match locale {
-        1033 | 2057 => "en",
-        1031 => "de",
-        1034 | 3082 => "es",
-        2052 | 1028 | 3076 => "zh",
-        _ => "ru",
-    }
-}
-
 fn main() -> eframe::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
@@ -44,9 +34,7 @@ fn main() -> eframe::Result<()> {
         for w in warnings {
             tracing::warn!("settings: {}: {}", w.path, w.message);
         }
-        if let Ok(lang) = tcp_core::i18n::Lang::select(language_code(settings.main.language), None) {
-            tcp_core::i18n::set_language(lang);
-        }
+        tcp_gui::i18n_shim::apply_language(settings.main.language);
         profile = Some((paths, settings, lock));
     }
 
