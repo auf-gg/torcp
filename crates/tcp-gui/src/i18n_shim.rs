@@ -58,7 +58,7 @@ fn gui_ru(id: &str) -> Option<&'static str> {
         "reverse" => "Инвертировать",
         "all_countries" => "Все страны",
         "all_lists" => "Любой список",
-        "min_weight" => "Вес ≥ МиБ",
+        "min_weight" => "Вес ≥ МБ",
         "search" => "Поиск…",
         "add" => "Добавить",
         "remove" => "Удалить",

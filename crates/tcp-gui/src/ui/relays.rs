@@ -80,7 +80,7 @@ fn filter_bar(ui: &mut Ui, filter: &mut RelaysFilterView, commands: &mut Vec<App
                     ui.selectable_value(&mut filter.country, Some(code.to_owned()), name);
                 }
             });
-        ui.label(tr("gui.min_weight", "Weight ≥ MiB"));
+        ui.label(tr("gui.min_weight", "Weight ≥ MB"));
         ui.add(egui::DragValue::new(&mut filter.min_weight_mib).range(0..=10240));
         let list_text = match filter.list {
             None => tr("gui.all_lists", "Any list"),

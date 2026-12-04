@@ -26,17 +26,15 @@ impl Default for TrafficGraph {
     }
 }
 
+/// `BytesFormat` with the current language's size prefixes (`DEFAULT_PREFIXES`).
 pub fn bytes(value: u64) -> String {
-    let (value, unit) = if value >= 1 << 30 {
-        (value as f64 / (1_u64 << 30) as f64, "GiB")
-    } else if value >= 1 << 20 {
-        (value as f64 / (1 << 20) as f64, "MiB")
-    } else if value >= 1 << 10 {
-        (value as f64 / (1 << 10) as f64, "KiB")
+    let lang = tcp_core::i18n::current();
+    let labels: Vec<&str> = lang.prefixes().iter().map(String::as_str).collect();
+    if labels.is_empty() {
+        tcp_core::format::bytes_format(value as f64, &["B", "KB", "MB", "GB", "TB", "PB", "EB"])
     } else {
-        (value as f64, "B")
-    };
-    format!("{value:.1} {unit}")
+        tcp_core::format::bytes_format(value as f64, &labels)
+    }
 }
 
 /// LTTB preserves first/last and large spikes. Tiny thresholds keep the original as in Delphi.
