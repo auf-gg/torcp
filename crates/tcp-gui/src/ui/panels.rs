@@ -118,8 +118,8 @@ pub fn status(
             for (label, down, up) in [
                 (
                     tr("211", "Speed"),
-                    format!("{}/s", bytes(last.down.into())),
-                    format!("{}/s", bytes(last.up.into())),
+                    crate::widgets::traffic::speed(last.down.into()),
+                    crate::widgets::traffic::speed(last.up.into()),
                 ),
                 (
                     tr("229", "Total per session"),

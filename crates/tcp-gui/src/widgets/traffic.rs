@@ -26,6 +26,11 @@ impl Default for TrafficGraph {
     }
 }
 
+/// `BytesFormat(speed) + '/' + TransStr('180')`.
+pub fn speed(value: u64) -> String {
+    format!("{}/{}", bytes(value), tr("180", "s"))
+}
+
 /// `BytesFormat` with the current language's size prefixes (`DEFAULT_PREFIXES`).
 pub fn bytes(value: u64) -> String {
     let lang = tcp_core::i18n::current();
@@ -174,17 +179,17 @@ impl TrafficGraph {
                 .and_then(|i| samples.get(i))
             {
                 response.on_hover_text(format!(
-                    "↓ {}/s  ↑ {}/s",
-                    bytes(sample.down.into()),
-                    bytes(sample.up.into())
+                    "↓ {}  ↑ {}",
+                    speed(sample.down.into()),
+                    speed(sample.up.into())
                 ));
             }
         }
         ui.label(format!(
-            "{}: ↓ {}/s   ↑ {}/s",
+            "{}: ↓ {}   ↑ {}",
             tr("175", "Maximum"),
-            bytes(down_max.into()),
-            bytes(up_max.into())
+            speed(down_max.into()),
+            speed(up_max.into())
         ));
     }
 }
