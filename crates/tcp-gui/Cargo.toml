@@ -23,6 +23,7 @@ eframe = { workspace = true, features = ["persistence", "glow"] }
 egui.workspace = true
 egui_extras.workspace = true
 tray-icon = { workspace = true, optional = true }
+sys-locale = "0.3"
 
 [features]
 default = ["tray"]

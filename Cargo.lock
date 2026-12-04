@@ -4168,6 +4168,7 @@ dependencies = [
  "gtk",
  "image",
  "serde",
+ "sys-locale",
  "tcp-core",
  "tcp-tor",
  "tokio",

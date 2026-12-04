@@ -12,6 +12,24 @@ pub fn language_for_locale(locale: i64) -> String {
         .unwrap_or_else(|| "ru".to_owned())
 }
 
+/// `GetLangList` default: the OS language when a translation exists, Russian for
+/// Ukrainian/Belarusian systems, otherwise English.
+pub fn system_language_locale() -> i64 {
+    let tag = sys_locale::get_locale().unwrap_or_default();
+    system_language_for_tag(&tag)
+}
+
+fn system_language_for_tag(tag: &str) -> i64 {
+    let langs = tcp_core::i18n::available_languages(None).unwrap_or_default();
+    let find = |code: &str| langs.iter().find(|(c, _)| c == code).map(|(_, info)| i64::from(info.locale));
+    let primary = tag.split(['-', '_', '.']).next().unwrap_or_default().to_ascii_lowercase();
+    let code = match primary.as_str() {
+        "uk" | "be" => "ru",
+        other => other,
+    };
+    find(code).or_else(|| find("en")).unwrap_or(1049)
+}
+
 /// Switches the global language if `locale` differs from the current one.
 pub fn apply_language(locale: i64) {
     let code = language_for_locale(locale);
@@ -166,4 +184,19 @@ fn gui_ru(id: &str) -> Option<&'static str> {
         "issue.hs_no_ports" => "У скрытого сервиса не указаны порты",
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_language_follows_get_lang_list() {
+        assert_eq!(system_language_for_tag("ru-RU"), 1049);
+        assert_eq!(system_language_for_tag("uk-UA"), 1049);
+        assert_eq!(system_language_for_tag("de-AT"), 1031);
+        assert_eq!(system_language_for_tag("fr-FR"), 1033);
+        assert_eq!(system_language_for_tag(""), 1033);
+        assert_eq!(language_for_locale(1031), "de");
+    }
 }

@@ -27,12 +27,20 @@ fn main() -> eframe::Result<()> {
                 std::process::exit(1);
             }
         };
-        let (settings, warnings) = Settings::load(&paths.settings_file).unwrap_or_else(|e| {
+        let first_run = !paths.settings_file.exists();
+        let (mut settings, warnings) = Settings::load(&paths.settings_file).unwrap_or_else(|e| {
             eprintln!("settings.toml: {e}; using defaults");
             (Settings::default(), Vec::new())
         });
         for w in warnings {
             tracing::warn!("settings: {}: {}", w.path, w.message);
+        }
+        if first_run {
+            // Persist the defaults at once, as Delphi creates Settings.ini on first start.
+            settings.main.language = tcp_gui::i18n_shim::system_language_locale();
+            if let Err(e) = settings.save(&paths.settings_file) {
+                eprintln!("settings.toml: {e}");
+            }
         }
         tcp_gui::i18n_shim::apply_language(settings.main.language);
         profile = Some((paths, settings, lock));
