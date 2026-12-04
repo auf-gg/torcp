@@ -7,7 +7,7 @@
 
 mod spec;
 mod spec_types;
-mod special;
+pub(crate) mod special;
 
 use std::collections::BTreeMap;
 

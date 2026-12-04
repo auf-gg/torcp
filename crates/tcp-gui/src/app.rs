@@ -89,6 +89,8 @@ pub struct App {
     tray_ready: bool,
     /// Profile paths (logs folder, caches), for menus that open or check files.
     paths: Option<tcp_core::paths::Paths>,
+    /// `miAboutClick` dialog is open.
+    about: bool,
     /// `CheckOperationConfirmation` / `ShowMsg(mtQuestion)`: message, the command for
     /// "Yes" and the optional command for "No".
     confirm: Option<(String, AppCommand, Option<AppCommand>)>,
@@ -157,6 +159,7 @@ impl App {
             tray_ready: false,
             paths: None,
             confirm: None,
+            about: false,
             visible: true,
             exiting: false,
             startup: true,
@@ -223,6 +226,7 @@ impl App {
     pub fn set_profile(&mut self, paths: &tcp_core::paths::Paths, settings: &tcp_core::settings::Settings) {
         self.status.profile = paths.profile.clone();
         self.paths = Some(paths.clone());
+        let _ = crate::ui::options::special::PATHS.set(paths.clone());
         self.views.options.load(settings);
         self.sync_window_from_settings(None);
         self.views.relays.filter = tcp_core::routers::RoutersFilterState::parse(&settings.routers.current_filter);
@@ -438,6 +442,7 @@ impl App {
             }
         });
         self.confirm_dialog(ui.ctx());
+        self.about_dialog(ui.ctx());
         self.dispatch(ui.ctx());
     }
 
@@ -481,6 +486,10 @@ impl App {
                             self.store_window_settings();
                         }
                         ui.separator();
+                        if ui.button(tr("355", "About..")).clicked() {
+                            self.about = true;
+                            ui.close();
+                        }
                         if ui.button(tr("319", "Exit")).clicked() { self.commands.push(AppCommand::Exit); }
                     });
                     ellipsis_label(ui, format!("Tor {} · {}", self.status.version, self.status.profile));
@@ -766,6 +775,38 @@ impl App {
     fn ask_soft(&mut self, operation: &str, command: AppCommand) {
         let text = tcp_core::i18n::format_placeholders(&tr("608", "Do you really want to: \"%s\"?"), &[&operation]);
         self.confirm = Some((text, command, None));
+    }
+
+    /// `miAboutClick`: name, version, authors (and translator), license.
+    fn about_dialog(&mut self, ctx: &Context) {
+        if !self.about {
+            return;
+        }
+        let translator = tr("Translator", "");
+        let copyright = if translator.is_empty() {
+            "Copyright © 2020-2026, abysshint & contributors".to_owned()
+        } else {
+            format!("Copyright © 2020-2026, abysshint & contributors\n\n{translator}")
+        };
+        let version = env!("CARGO_PKG_VERSION");
+        let text = tcp_core::i18n::format_placeholders(
+            &tr("356", "%s, version: %s\r\n\r\n%s\r\n\r\n\r\n\r\n%s\r\n\r\n"),
+            &[&"Tor Control Panel", &version, &copyright, &tr("357", "This program is free software and is distributed under the MIT license.")],
+        );
+        // Paragraphs: name+version, copyright, "Windows GUI client", license, GitHub question.
+        let parts: Vec<&str> = text.split("\r\n\r\n").collect();
+        let text = if parts.len() == 5 { [parts[0], parts[1], parts[3]].join("\n\n") } else { text.replace("\r\n", "\n") };
+        let modal = egui::Modal::new(egui::Id::unique("about")).show(ctx, |ui| {
+            ui.set_max_width(420.0);
+            ui.heading(tr("355", "About..").trim_end_matches('.'));
+            ui.add_space(6.0);
+            ui.label(text);
+            ui.add_space(8.0);
+            ui.button("OK").clicked()
+        });
+        if modal.inner || modal.should_close() {
+            self.about = false;
+        }
     }
 
     fn confirm_dialog(&mut self, ctx: &Context) {

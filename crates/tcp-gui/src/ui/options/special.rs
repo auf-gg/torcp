@@ -141,12 +141,62 @@ fn bridges(ui: &mut egui::Ui, draft: &mut Settings) {
                     });
             });
         }
+        if draft.network.bridges_type != BridgesType::Builtin {
+            get_bridges_menu(ui, draft);
+        }
         if draft.network.bridges_type == BridgesType::User {
             let mut text = list_text(&draft.bridges);
             if memo(ui, "bridges", &mut text, &tr("210", "Click here to add bridges"), tcp_core::validate::valid_bridge) {
                 draft.bridges = text_lines(&text);
             }
         }
+    });
+}
+
+/// `miGetBridges`: request bridges from the Tor Project site, Telegram bot or e-mail.
+fn get_bridges_menu(ui: &mut egui::Ui, draft: &mut Settings) {
+    use tcp_core::settings::RequestBridgesType as R;
+    ui.menu_button(tr("291", "Get bridges"), |ui| {
+        let n = &mut draft.network;
+        let o = &draft.user_overrides;
+        if ui.button(tr("501", "Web site")).clicked() {
+            // miGetBridgesSiteClick
+            let transport = match n.request_bridges_type {
+                R::Vanilla => "vanilla",
+                R::Obfs4 => "obfs4",
+                R::Webtunnel => "webtunnel",
+            };
+            let ipv6 = if n.request_ipv6_bridges { "&ipv6=yes" } else { "" };
+            let _ = crate::shell::open(format!("{}?transport={transport}{ipv6}", o.bridges_site));
+            ui.close();
+        }
+        if ui.button(tr("502", "Telegram channel")).clicked() {
+            let base = if n.prefer_web_telegram { "https://t.me/" } else { "tg://resolve?domain=" };
+            let _ = crate::shell::open(format!("{base}{}", o.bridges_bot));
+            ui.close();
+        }
+        if ui.button(tr("503", "E-mail (Riseup/Gmail)")).clicked() {
+            let body = if n.request_ipv6_bridges {
+                "get ipv6"
+            } else if n.request_bridges_type == R::Obfs4 {
+                "get transport obfs4"
+            } else {
+                "get vanilla"
+            };
+            let _ = crate::shell::open(format!("mailto:{}?Body={}", o.bridges_email, body.replace(' ', "%20")));
+            ui.close();
+        }
+        ui.separator();
+        for (kind, id, text) in [
+            (R::Obfs4, "505", "Obfuscating traffic (obfs4)"),
+            (R::Webtunnel, "691", "Imitating web activity (webtunnel)"),
+            (R::Vanilla, "690", "Without pluggable transports"),
+        ] {
+            ui.radio_value(&mut n.request_bridges_type, kind, tr(id, text));
+        }
+        ui.separator();
+        ui.checkbox(&mut n.prefer_web_telegram, tr("504", "Prefer the web version of Telegram"));
+        ui.checkbox(&mut n.request_ipv6_bridges, tr("506", "Request IPv6 bridges"));
     });
 }
 
@@ -262,6 +312,16 @@ fn node_lists(ui: &mut egui::Ui, draft: &mut Settings) {
 }
 
 /// `sgHs`/`sgHsPorts`: hidden services with their port mappings.
+/// Profile paths (`HsDir`, transports), set once the profile is known.
+pub static PATHS: std::sync::OnceLock<tcp_core::paths::Paths> = std::sync::OnceLock::new();
+
+/// The service's `hostname` file (written by tor once it publishes the service).
+fn onion_address(name: &str) -> Option<String> {
+    let dir = PATHS.get()?.services_dir.join(name);
+    let text = std::fs::read_to_string(dir.join("hostname")).ok()?;
+    Some(text.trim().to_owned()).filter(|s| s.ends_with(".onion"))
+}
+
 fn hidden_services(ui: &mut egui::Ui, draft: &mut Settings) {
     let mut remove = None;
     for (i, hs) in draft.hidden_services.iter_mut().enumerate() {
@@ -277,6 +337,25 @@ fn hidden_services(ui: &mut egui::Ui, draft: &mut Settings) {
                 ui.add(egui::DragValue::new(&mut hs.max_streams).range(0..=65535));
                 if ui.button("✖").clicked() {
                     remove = Some(i);
+                }
+            });
+            // mnHs: copy the onion address, open it in a browser, open the service folder.
+            ui.horizontal(|ui| {
+                ui.add_space(24.0);
+                if let Some(onion) = onion_address(&hs.name) {
+                    ui.monospace(&onion);
+                    if ui.small_button("⧉").on_hover_text(tr("274", "Copy")).clicked() {
+                        ui.ctx().copy_text(onion.clone());
+                    }
+                    let port = hs.ports.first().map_or(80, |p| p.virtual_port);
+                    if ui.small_button("🌐").on_hover_text(format!("http://{onion}:{port}")).clicked() {
+                        let _ = crate::shell::open(format!("http://{onion}:{port}"));
+                    }
+                }
+                if let Some(dir) = PATHS.get().map(|p| p.services_dir.join(&hs.name)).filter(|d| d.is_dir())
+                    && ui.small_button("📁").on_hover_text(tr("273", "Service Folder")).clicked()
+                {
+                    let _ = crate::shell::open_path(&dir);
                 }
             });
             let mut remove_port = None;
@@ -412,9 +491,21 @@ fn transports(ui: &mut egui::Ui, draft: &mut Settings) {
                         egui::TextEdit::singleline(&mut t.params).desired_width(160.0),
                     );
                 });
-                if ui.small_button("✖").clicked() {
-                    remove = Some(i);
-                }
+                ui.horizontal(|ui| {
+                    // miTransportsOpenDirClick: the folder of the handler program.
+                    let folder = PATHS
+                        .get()
+                        .and_then(|p| p.find_transport(t.handler.trim()))
+                        .and_then(|f| f.parent().map(std::path::Path::to_path_buf));
+                    if let Some(folder) = folder
+                        && ui.small_button("📁").on_hover_text(tr("587", "Transport Folder")).clicked()
+                    {
+                        let _ = crate::shell::open_path(&folder);
+                    }
+                    if ui.small_button("✖").clicked() {
+                        remove = Some(i);
+                    }
+                });
                 ui.end_row();
             }
         });

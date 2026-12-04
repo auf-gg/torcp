@@ -83,6 +83,15 @@ pub(crate) fn grid(
             super::relays::extract_menu(ui, &ids, commands);
             super::relays::node_menu(ui, ids, commands);
         }
+        if menu == GridMenu::Streams
+            && let Some(target) = row.cells.first().map(|c| c.text.clone()).filter(|t| !t.is_empty())
+            && ui.button(tr("542", "Open in browser")).clicked()
+        {
+            // miStreamsOpenInBrowserClick
+            let url = if target.contains("://") { target } else { format!("http://{target}") };
+            let _ = crate::shell::open(url);
+            ui.close();
+        }
         if menu == GridMenu::Streams && ui.button(tr("524", "Destroy")).clicked() {
             let ids = if selected.contains(&row.id) { selected.clone() } else { vec![row.id.clone()] };
             commands.push(AppCommand::CloseStreams(ids));
