@@ -7,11 +7,13 @@
 mod export;
 mod filter;
 mod maintenance;
+mod node_menu;
 mod persistence;
 mod selection;
 
 pub use export::*;
 pub use filter::*;
+pub use node_menu::*;
 pub use selection::*;
 
 use std::{

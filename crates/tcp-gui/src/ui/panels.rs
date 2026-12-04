@@ -70,6 +70,7 @@ pub(crate) fn grid(
         if menu == GridMenu::Relays {
             let ids = if selected.contains(&row.id) { selected.clone() } else { vec![row.id.clone()] };
             super::relays::extract_menu(ui, &ids, commands);
+            super::relays::node_menu(ui, ids, commands);
         }
         if menu == GridMenu::Streams && ui.button(tr("gui.close_streams", "Close streams")).clicked() {
             let ids = if selected.contains(&row.id) { selected.clone() } else { vec![row.id.clone()] };

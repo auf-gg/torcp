@@ -272,6 +272,9 @@ impl App {
                 AppEvent::Command(command) => self.commands.push(command),
                 AppEvent::Scan(text) => self.views.relays.scan = text,
                 AppEvent::ClearLog => self.views.log.lines.clear(),
+                AppEvent::NodeMenu(menu) => ctx.data_mut(|d| {
+                    d.insert_temp(crate::ui::relays::NODE_MENU.0, *menu);
+                }),
                 AppEvent::Clipboard { text, note } => {
                     ctx.copy_text(text);
                     self.notice = Some(note);

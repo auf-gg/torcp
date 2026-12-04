@@ -98,6 +98,8 @@ pub enum AppEvent {
     SettingsChanged(Box<tcp_core::settings::Settings>),
     /// `miAutoClear`: tor is starting and the log view should be emptied.
     ClearLog,
+    /// "Change node lists" menu data for one relay.
+    NodeMenu(Box<tcp_core::routers::NodeMenu>),
     /// Text for the clipboard and a short confirmation.
     Clipboard { text: String, note: String },
     /// Scanner progress text; `None` = no scan running.
@@ -154,11 +156,17 @@ pub enum AppCommand {
     },
     /// `RoutersAutoSelectClick`.
     AutoSelect,
+    /// Add node-list entries (fingerprints, IPv4, CIDR, `{cc}`) to a list, or remove
+    /// them (`kind: None` removes them from every list). `invert` is Delphi's Ctrl:
+    /// the opposite of the convert-to-hashes setting.
     NodeAction {
-        ids: Vec<String>,
+        entries: Vec<String>,
         kind: tcp_core::model::NodeType,
         add: bool,
+        invert: bool,
     },
+    /// Ask for the "Change node lists" menu data of one relay.
+    NodeMenu(String),
     ApplyOptions,
     /// Options panel "Apply": validated settings to persist and write into torrc.
     ApplySettings(Box<tcp_core::settings::Settings>),

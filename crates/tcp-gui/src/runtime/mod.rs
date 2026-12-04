@@ -478,12 +478,21 @@ impl Controller {
         r.exclude_nodes = exclude.join(",");
     }
 
-    async fn node_action(&mut self, ids: Vec<String>, kind: tcp_core::model::NodeType, add: bool) {
+    /// `AddToNodesListClick` / `RemoveFromNodeListClick` with the `ConvertNodes` options.
+    async fn node_action(&mut self, entries: Vec<String>, kind: tcp_core::model::NodeType, add: bool, invert: bool) {
         use tcp_core::routers::{ConversionOptions, NodeEntry};
-        let conversion = ConversionOptions::default();
-        let entries: Vec<NodeEntry> = ids.into_iter().map(NodeEntry::Hash).collect();
+        let r = &self.settings.routers;
+        let conversion = ConversionOptions {
+            enabled: if add { r.enable_convert_nodes_on_add_to_nodes_list } else { r.enable_convert_nodes_on_remove_from_nodes_list },
+            ipv4: r.convert_ip_nodes,
+            cidr: r.convert_cidr_nodes,
+            country: r.convert_country_nodes,
+            ignore_exclude: r.ignore_convert_exclude_nodes,
+            invert,
+        };
+        let entries: Vec<NodeEntry> = entries.iter().filter_map(|e| e.parse().ok()).collect();
         if add {
-            let avoid = self.settings.routers.avoid_adding_incorrect_nodes;
+            let avoid = r.avoid_adding_incorrect_nodes;
             for entry in entries {
                 self.db.add_node(entry, kind, conversion, avoid);
             }
@@ -547,7 +556,12 @@ impl Controller {
                 self.relay_filter = relay_filter(&view);
                 self.publish_relays();
             }
-            AppCommand::NodeAction { ids, kind, add } => self.node_action(ids, kind, add).await,
+            AppCommand::NodeAction { entries, kind, add, invert } => self.node_action(entries, kind, add, invert).await,
+            AppCommand::NodeMenu(id) => {
+                if let Some(menu) = self.db.node_menu(&id) {
+                    self.emit(AppEvent::NodeMenu(Box::new(menu)));
+                }
+            }
             AppCommand::CheckExitProxies => self.check_exit_proxies(),
             AppCommand::Scan { scan_type, purpose, ids } => self.request_scan(scan_type, purpose, ids),
             AppCommand::StopScan => self.stop_scan(),

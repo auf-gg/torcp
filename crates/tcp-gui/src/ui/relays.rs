@@ -153,24 +153,112 @@ pub(crate) fn extract_menu(ui: &mut Ui, ids: &[String], commands: &mut Vec<AppCo
     });
 }
 
-fn node_menu(ui: &mut Ui, ids: Vec<String>, commands: &mut Vec<AppCommand>) {
-    for (kind, id, text) in [
-        (NodeType::Entry, "gui.fav.entry", "Favourite entry nodes"),
-        (NodeType::Middle, "gui.fav.middle", "Favourite middle nodes"),
-        (NodeType::Exit, "gui.fav.exit", "Favourite exit nodes"),
-        (NodeType::Exclude, "gui.fav.exclude", "Excluded nodes"),
-    ] {
-        ui.menu_button(tr(id, text), |ui| {
-            if ui.button(tr("gui.add", "Add")).clicked() {
-                commands.push(AppCommand::NodeAction { ids: ids.clone(), kind, add: true });
-                ui.close();
-            }
-            if ui.button(tr("gui.remove", "Remove")).clicked() {
-                commands.push(AppCommand::NodeAction { ids: ids.clone(), kind, add: false });
-                ui.close();
-            }
-        });
+const LISTS: [(NodeType, &str, &str); 4] = [
+    (NodeType::Entry, "288", "Entry"),
+    (NodeType::Middle, "289", "Middle"),
+    (NodeType::Exit, "290", "Exit"),
+    (NodeType::Exclude, "287", "Excluded"),
+];
+
+fn entry_caption(entry: &tcp_core::routers::NodeEntry) -> String {
+    match entry {
+        tcp_core::routers::NodeEntry::Country(cc) => {
+            let code = tcp_core::model::country_code(*cc);
+            format!("{{{code}}} {}", tr(code, code))
+        }
+        other => other.to_string(),
     }
+}
+
+/// `InsertNodesMenu`: add one relay to a list as a fingerprint, address, range or
+/// country, remove its entries, auto-select. Several selected relays are added or
+/// removed by fingerprint.
+/// egui memory keys: the relay's menu data from the runtime, and the pending request.
+pub(crate) static NODE_MENU: std::sync::LazyLock<(egui::Id, egui::Id)> =
+    std::sync::LazyLock::new(|| (egui::Id::unique("node-menu"), egui::Id::unique("node-menu-requested")));
+
+pub(crate) fn node_menu(ui: &mut Ui, ids: Vec<String>, commands: &mut Vec<AppCommand>) {
+    let (data_id, requested_id) = *NODE_MENU;
+    let loaded: Option<tcp_core::routers::NodeMenu> = ui.data(|d| d.get_temp(data_id));
+    let requested: Option<String> = ui.data(|d| d.get_temp(requested_id));
+    let forget = |ui: &Ui| {
+        ui.data_mut(|d| {
+            d.remove::<tcp_core::routers::NodeMenu>(data_id);
+            d.remove::<String>(requested_id);
+        })
+    };
+    let invert = ui.input(|i| i.modifiers.ctrl);
+    ui.menu_button(tr("285", "Change node lists"), |ui| {
+        // The first frame may only hold a spinner: never let that width wrap the items.
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        if let [id] = ids.as_slice() {
+            let menu = loaded.as_ref().filter(|m| &m.id == id);
+            if menu.is_none() && requested.as_deref() != Some(id) {
+                ui.data_mut(|d| d.insert_temp(requested_id, id.clone()));
+                commands.push(AppCommand::NodeMenu(id.clone()));
+            }
+            let Some(menu) = menu.cloned() else {
+                ui.spinner();
+                return;
+            };
+            for (index, (kind, label, text)) in LISTS.into_iter().enumerate() {
+                ui.menu_button(tr(label, text), |ui| {
+                    for item in &menu.items {
+                        if !item.suitable[index] {
+                            continue;
+                        }
+                        if item.group_start {
+                            ui.separator();
+                        }
+                        let present = item.lists.contains(tcp_core::model::NodeTypes::from(kind));
+                        if ui.add_enabled(!present, egui::Button::new(entry_caption(&item.entry))).clicked() {
+                            commands.push(AppCommand::NodeAction {
+                                entries: vec![item.entry.to_string()],
+                                kind,
+                                add: true,
+                                invert,
+                            });
+                            forget(ui);
+                            ui.close();
+                        }
+                    }
+                });
+            }
+            ui.separator();
+            ui.add_enabled_ui(!menu.matches.is_empty(), |ui| {
+                ui.menu_button(tr("359", "Remove from lists"), |ui| {
+                    for (entry, _) in &menu.matches {
+                        if ui.button(entry_caption(entry)).clicked() {
+                            commands.push(AppCommand::NodeAction {
+                                entries: vec![entry.to_string()],
+                                kind: NodeType::None,
+                                add: false,
+                                invert,
+                            });
+                            forget(ui);
+                            ui.close();
+                        }
+                    }
+                });
+            });
+        } else {
+            for (kind, label, text) in LISTS {
+                ui.menu_button(tr(label, text), |ui| {
+                    for (add, id, text) in [(true, "gui.add", "Add"), (false, "gui.remove", "Remove")] {
+                        if ui.button(tr(id, text)).clicked() {
+                            commands.push(AppCommand::NodeAction { entries: ids.clone(), kind, add, invert });
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        }
+        ui.separator();
+        if ui.button(tr("360", "Perform auto-selection")).clicked() {
+            commands.push(AppCommand::AutoSelect);
+            ui.close();
+        }
+    });
 }
 
 /// `miStartScan`: scan purposes, the manual ping/reachability switches and stop.
