@@ -1636,7 +1636,8 @@ impl Controller {
             flags_hint: c.circuits_show_flags_hint,
         };
         let (rows, details) = rows::circuit_rows(&self.circuits, &self.db, &self.geoip, view);
-        self.emit(AppEvent::CircuitDetails(details));
+        let totals = (self.circuits.circuits.len(), self.circuits.streams.len());
+        self.emit(AppEvent::CircuitDetails(details, totals));
         self.emit(AppEvent::Rows { kind: GridKind::Circuits, revision, rows });
     }
 

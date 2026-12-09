@@ -93,6 +93,9 @@ pub struct CircuitsViewState {
     pub by_circuit: std::collections::HashMap<String, CircuitDetail>,
     #[serde(skip)]
     pub shown: Option<(String, u64)>,
+    /// `CircuitsDic.Count` and `TotalConnections` for lbCircuitsCount/lbStreamsCount.
+    #[serde(skip)]
+    pub totals: (usize, usize),
 }
 
 /// `ShowCircuitInfo`/`ShowStreams`/`ShowStreamsInfo` rows for one circuit.
@@ -101,6 +104,10 @@ pub struct CircuitDetail {
     pub path: Vec<crate::widgets::grid::GridRow>,
     pub streams: Vec<crate::widgets::grid::GridRow>,
     pub info: Vec<crate::widgets::grid::GridRow>,
+    /// `lbCircuitPurpose`: the purpose column text.
+    pub purpose: String,
+    /// `lbCircuitInfoTime`: TIME_CREATED as Unix seconds.
+    pub created: Option<i64>,
 }
 
 #[derive(Default, Serialize, Deserialize)]

@@ -92,7 +92,8 @@ pub enum AppEvent {
         rows: Vec<GridRow>,
     },
     /// Per-circuit detail rows, delivered together with `Rows { kind: Circuits, .. }`.
-    CircuitDetails(std::collections::HashMap<String, crate::ui::CircuitDetail>),
+    /// Details by circuit ID, then all circuits and all streams (before the view filters).
+    CircuitDetails(std::collections::HashMap<String, crate::ui::CircuitDetail>, (usize, usize)),
     Traffic(SpeedSample),
     Log(LogLine),
     TrayReady(bool),

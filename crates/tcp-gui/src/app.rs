@@ -275,8 +275,9 @@ impl App {
                     };
                     view.replace(rows, revision);
                 }
-                AppEvent::CircuitDetails(details) => {
+                AppEvent::CircuitDetails(details, totals) => {
                     self.views.circuits.by_circuit = details;
+                    self.views.circuits.totals = totals;
                     self.views.circuits.shown = None;
                 }
                 AppEvent::Traffic(sample) => {

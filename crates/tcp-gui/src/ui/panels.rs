@@ -338,13 +338,29 @@ pub fn circuits(
 ) {
     use DataType::*;
     sync_selected_circuit(state);
-    ui.label(format!(
-        "{}: {}   {}: {}",
-        tr("327", "Circuits"),
-        state.circuits.rows.len(),
-        tr("528", "Streams"),
-        state.streams.rows.len()
-    ));
+    // lbCircuitsCount, lbStreamsCount, lbCircuitPurpose and lbCircuitInfoTime.
+    let selected = state.shown.as_ref().and_then(|(id, _)| state.by_circuit.get(id));
+    ui.horizontal(|ui| {
+        let (all, streams) = state.totals;
+        let shown = state.circuits.rows.len();
+        ui.label(
+            tr("349", "Circuits: %d of %d")
+                .replacen("%d", &shown.to_string(), 1)
+                .replacen("%d", &all.max(shown).to_string(), 1),
+        );
+        ui.add_space(24.0);
+        ui.label(format!("{}: {streams}", tr("350", "Connections")));
+        ui.add_space(24.0);
+        ui.label(selected.map_or_else(|| tr("662", "Not defined"), |d| d.purpose.clone()));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let created = selected
+                .and_then(|d| d.created)
+                .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
+                .map(|d| d.with_timezone(&chrono::Local).format("%d.%m.%Y %H:%M:%S").to_string())
+                .unwrap_or_else(|| tr("110", "Not defined"));
+            ui.label(format!("{}: {created}", tr("221", "Created")));
+        });
+    });
     let height = ui.available_height();
     let width = ui.available_width();
     ui.horizontal_top(|ui| {

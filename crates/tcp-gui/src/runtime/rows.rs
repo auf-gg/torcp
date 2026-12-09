@@ -326,7 +326,13 @@ pub fn circuit_rows(
             continue;
         }
         rows.push(circuit_row(id, c, streams.len(), label));
-        details.insert(id.clone(), circuit_detail(c, &streams, db, geoip, view));
+        let mut detail = circuit_detail(c, &streams, db, geoip, view);
+        detail.purpose = tr(label, c.purpose.as_str());
+        detail.created = c
+            .created
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|d| i64::try_from(d.as_secs()).ok());
+        details.insert(id.clone(), detail);
     }
     (rows, details)
 }
@@ -424,7 +430,7 @@ fn circuit_detail(
             ],
         });
     }
-    CircuitDetail { path, streams: stream_rows, info: info_rows }
+    CircuitDetail { path, streams: stream_rows, info: info_rows, ..CircuitDetail::default() }
 }
 
 #[cfg(test)]
