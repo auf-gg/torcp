@@ -141,3 +141,12 @@ hyprcage destroy hc-tcp-gui-port
 Cage is a kiosk compositor and makes the native window fullscreen. The compact
 preview is cropped to the compact UI's 380×112 area; native resize/position and
 stay-on-top behavior require a conventional window manager for full verification.
+
+### Side by side with the Delphi original
+
+To compare with the original `TorControlPanel.exe`, run it and a `x86_64-pc-windows-gnu`
+build of the port in one wine virtual desktop on a private screen: start each with
+`wine explorer /desktop=cmp,1990x1090 <exe>` (same `WINEPREFIX`, `LANG` of the language
+to compare). Cage keeps that desktop fullscreen, but the two programs float in it at their
+own sizes. Wine has no symbol font such as Segoe UI Symbol, so a character missing from
+egui's fonts shows as a box there, as on a Windows system without that font.
