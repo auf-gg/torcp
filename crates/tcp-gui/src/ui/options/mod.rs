@@ -136,6 +136,7 @@ fn slot<'a>(root: &'a mut toml::Value, path: &str) -> Option<&'a mut toml::Value
 fn generic_fields(ui: &mut egui::Ui, tab: Tab, draft: &mut Settings) {
     let Ok(mut value) = toml::Value::try_from(&*draft) else { return };
     let mut mask = draft.auto_sel_nodes.auto_sel_nodes_type.0;
+    let bridge_types = bridge_types(draft);
     let mut changed = false;
     for (index, section) in layout::sections(tab).iter().enumerate() {
         let fields: Vec<(&Field, u8)> = section
@@ -161,7 +162,11 @@ fn generic_fields(ui: &mut egui::Ui, tab: Tab, draft: &mut Settings) {
                     for (field, indent) in fields {
                         let enabled = layout::enabled(field.path, draft);
                         if let Some(v) = slot(&mut value, field.path) {
-                            changed |= field_row(ui, field, indent, enabled, v, &mut mask);
+                            changed |= if field.path == "server.bridge_type" {
+                                bridge_type_row(ui, field, enabled, v, &bridge_types)
+                            } else {
+                                field_row(ui, field, indent, enabled, v, &mut mask)
+                            };
                         }
                     }
                 });
@@ -179,6 +184,43 @@ fn generic_fields(ui: &mut egui::Ui, tab: Tab, draft: &mut Settings) {
         && let Ok(updated) = value.try_into::<Settings>() {
             *draft = updated;
         }
+}
+
+/// `cbxBridgeType` items: vanilla (an empty value), then the enabled server transports.
+fn bridge_types(draft: &Settings) -> Vec<String> {
+    use tcp_core::settings::{TransportKind, TransportState};
+    let mut types = vec![String::new()];
+    for t in &draft.transports {
+        if t.kind != TransportKind::Client && t.state != TransportState::Disabled {
+            types.extend(t.names.iter().filter(|n| !types.contains(n)).cloned().collect::<Vec<_>>());
+        }
+    }
+    types
+}
+
+/// `cbxBridgeType`: "Vanilla" or a server transport; an unknown saved value stays listed.
+fn bridge_type_row(ui: &mut egui::Ui, field: &Field, enabled: bool, v: &mut toml::Value, types: &[String]) -> bool {
+    let current = v.as_str().unwrap_or_default().to_owned();
+    let mut items = types.to_vec();
+    if !items.contains(&current) {
+        items.push(current.clone());
+    }
+    let caption = |t: &str| if t.is_empty() { tr("206", "Vanilla") } else { t.to_owned() };
+    let mut selected = current.clone();
+    ui.add_enabled_ui(enabled, |ui| ui.label(label_of(field)));
+    ui.add_enabled_ui(enabled, |ui| {
+        egui::ComboBox::from_id_salt(("opt", field.path)).selected_text(caption(&current)).show_ui(ui, |ui| {
+            for item in &items {
+                ui.selectable_value(&mut selected, item.clone(), caption(item));
+            }
+        });
+    });
+    ui.end_row();
+    if selected != current {
+        *v = toml::Value::String(selected);
+        return true;
+    }
+    false
 }
 
 /// Width of one indent step of a sub-option.
