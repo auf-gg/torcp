@@ -417,27 +417,6 @@ de = "+ Port"
 es = "+ puerto"
 zh = "+ 端口"
 
-["hs.intro"]
-en = "Intro points"
-ru = "Точек входа"
-de = "Einführungspunkte"
-es = "Puntos de introducción"
-zh = "介绍点"
-
-["hs.name"]
-en = "Name"
-ru = "Название"
-de = "Name"
-es = "Nombre"
-zh = "名称"
-
-["hs.streams"]
-en = "Max streams"
-ru = "Макс. соединений"
-de = "Max. Verbindungen"
-es = "Máx. conexiones"
-zh = "最大连接数"
-
 ["issue.hs_no_ports"]
 en = "Hidden service has no ports"
 ru = "У скрытого сервиса не указаны порты"

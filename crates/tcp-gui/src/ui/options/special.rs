@@ -501,17 +501,41 @@ fn hidden_services(ui: &mut egui::Ui, draft: &mut Settings) {
     for (i, hs) in draft.hidden_services.iter_mut().enumerate() {
         ui.group(|ui| {
             ui.set_width(ui.available_width() - 8.0);
+            // gbHsEdit: name, introduction points, the streams limit and the state.
             ui.horizontal(|ui| {
-                ui.checkbox(&mut hs.enabled, "");
-                ui.label(tr("gui.hs.name", "Name"));
-                ui.add(egui::TextEdit::singleline(&mut hs.name).desired_width(160.0));
-                ui.label(tr("gui.hs.intro", "Intro points"));
+                ui.label(tr("190", "Name"));
+                ui.add(egui::TextEdit::singleline(&mut hs.name).hint_text(tr("191", "Directory name")).desired_width(160.0));
+                ui.label(tr("195", "Introduction points"));
                 ui.add(egui::DragValue::new(&mut hs.introduction_points).range(3..=20));
-                ui.label(tr("gui.hs.streams", "Max streams"));
-                ui.add(egui::DragValue::new(&mut hs.max_streams).range(0..=65535));
+                ui.label(tr("199", "State"));
+                let states = tr("436", "Enabled,Disabled");
+                let states: Vec<&str> = states.split(',').map(str::trim).collect();
+                egui::ComboBox::from_id_salt(("hs-state", i))
+                    .selected_text(states.get(usize::from(!hs.enabled)).copied().unwrap_or_default())
+                    .show_ui(ui, |ui| {
+                        for (index, text) in states.iter().enumerate() {
+                            if ui.selectable_label(usize::from(!hs.enabled) == index, *text).clicked() {
+                                hs.enabled = index == 0;
+                            }
+                        }
+                    });
                 if crate::icons::menu_button(ui, crate::icons::menu::DELETE).clicked() {
                     remove = Some(i);
                 }
+            });
+            // cbHsMaxStreams / HsMaxStreamsEnable: 0 means no limit, switching it on starts at 32.
+            ui.horizontal(|ui| {
+                let mut limited = hs.max_streams > 0;
+                if ui.checkbox(&mut limited, tr("192", "Limit the number of connections")).changed() {
+                    hs.max_streams = if limited { 32 } else { 0 };
+                }
+                ui.add_enabled_ui(limited, |ui| {
+                    ui.label(tr("193", "Connections per circuit"));
+                    let mut streams = hs.max_streams.max(1);
+                    if ui.add(egui::DragValue::new(&mut streams).range(1..=65535)).changed() && limited {
+                        hs.max_streams = streams;
+                    }
+                });
             });
             // mnHs: copy the onion address, open it in a browser, open the service folder.
             ui.horizontal(|ui| {
@@ -536,10 +560,11 @@ fn hidden_services(ui: &mut egui::Ui, draft: &mut Settings) {
             for (j, p) in hs.ports.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
                     ui.add_space(24.0);
+                    ui.label(tr("198", "Service"));
                     ui.add(egui::TextEdit::singleline(&mut p.address).desired_width(120.0));
                     ui.label(":");
                     ui.add(egui::DragValue::new(&mut p.real_port).range(1..=65535));
-                    ui.label("→ onion:");
+                    ui.label(tr("200", "Virtual port"));
                     ui.add(egui::DragValue::new(&mut p.virtual_port).range(1..=65535));
                     if crate::icons::menu_button(ui, crate::icons::menu::DELETE).clicked() {
                         remove_port = Some(j);
