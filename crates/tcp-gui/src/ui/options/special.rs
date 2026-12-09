@@ -12,7 +12,8 @@ use tcp_core::settings::{
 use super::Tab;
 use crate::i18n_shim::tr;
 
-/// Paths rendered here instead of by the generic editor.
+/// Paths rendered here, which the options layout must not place (checked by its test).
+#[cfg(test)]
 pub fn handled(path: &str) -> bool {
     matches!(
         path,

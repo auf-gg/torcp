@@ -5,11 +5,10 @@
 //! (tab, group box, kind, range, Delphi string IDs). Collections and the country
 //! filter grid have dedicated editors in [`special`].
 
+mod layout;
 mod spec;
 mod spec_types;
 pub(crate) mod special;
-
-use std::collections::BTreeMap;
 
 use tcp_core::settings::Settings;
 
@@ -131,40 +130,49 @@ fn slot<'a>(root: &'a mut toml::Value, path: &str) -> Option<&'a mut toml::Value
     Some(cur)
 }
 
-/// Renders every [`spec::FIELDS`] entry of `tab`, grouped by Delphi group box, and writes
+/// Renders the [`spec::FIELDS`] of `tab` in the order and sections of [`layout`], and writes
 /// edits back through serde (so normalisation and ranges stay in one place).
 fn generic_fields(ui: &mut egui::Ui, tab: Tab, draft: &mut Settings) {
     let Ok(mut value) = toml::Value::try_from(&*draft) else { return };
-    let mut groups: BTreeMap<usize, (&str, Vec<&Field>)> = BTreeMap::new();
-    let mut order: Vec<&str> = Vec::new();
-    for field in spec::FIELDS.iter().filter(|f| f.tab == tab && !special::handled(f.path)) {
-        let index = order.iter().position(|g| *g == field.group).unwrap_or_else(|| {
-            order.push(field.group);
-            order.len() - 1
-        });
-        groups.entry(index).or_insert((field.group_id, Vec::new())).1.push(field);
-    }
+    let mut mask = draft.auto_sel_nodes.auto_sel_nodes_type.0;
     let mut changed = false;
-    for (index, (group_id, fields)) in groups {
-        let title = if group_id.is_empty() { String::new() } else { tr(group_id, "") };
+    for (index, section) in layout::sections(tab).iter().enumerate() {
+        let fields: Vec<(&Field, u8)> = section
+            .items
+            .iter()
+            .filter_map(|item| {
+                spec::FIELDS.iter().find(|f| f.tab == tab && f.path == item.path).map(|f| (f, item.indent))
+            })
+            .collect();
+        if fields.is_empty() {
+            continue;
+        }
         ui.group(|ui| {
             ui.set_width(ui.available_width() - 8.0);
-            if !title.is_empty() {
-                ui.strong(title.replace(['\n', '\r'], " "));
+            if !section.title_id.is_empty() {
+                ui.strong(tr(section.title_id, "").replace(['\n', '\r'], " ").trim_end_matches(':').to_owned());
             }
             egui::Grid::new(("opt-group", tab as u8, index))
                 .num_columns(2)
                 .spacing([16.0, 6.0])
                 .striped(false)
                 .show(ui, |ui| {
-                    for field in fields {
+                    for (field, indent) in fields {
+                        let enabled = layout::enabled(field.path, draft);
                         if let Some(v) = slot(&mut value, field.path) {
-                            changed |= field_row(ui, field, v);
+                            changed |= field_row(ui, field, indent, enabled, v, &mut mask);
                         }
                     }
                 });
         });
         ui.add_space(6.0);
+    }
+    if mask != draft.auto_sel_nodes.auto_sel_nodes_type.0 {
+        draft.auto_sel_nodes.auto_sel_nodes_type.0 = mask;
+        if let Some(v) = slot(&mut value, "auto_sel_nodes.auto_sel_nodes_type") {
+            *v = toml::Value::Integer(i64::from(mask));
+        }
+        changed = true;
     }
     if changed
         && let Ok(updated) = value.try_into::<Settings>() {
@@ -172,62 +180,114 @@ fn generic_fields(ui: &mut egui::Ui, tab: Tab, draft: &mut Settings) {
         }
 }
 
-fn field_row(ui: &mut egui::Ui, field: &Field, v: &mut toml::Value) -> bool {
+/// Width of one indent step of a sub-option.
+const INDENT: f32 = 18.0;
+
+/// One grid row: the caption (or nothing for a checkbox or memo) and the control with its
+/// unit, both greyed out when Main.pas disables them.
+fn field_row(
+    ui: &mut egui::Ui,
+    field: &Field,
+    indent: u8,
+    enabled: bool,
+    v: &mut toml::Value,
+    mask: &mut u32,
+) -> bool {
     let label = label_of(field);
+    let pad = f32::from(indent) * INDENT;
+    let hint = (!field.hint_id.is_empty()).then(|| tr(field.hint_id, "").replace(['\r'], ""));
     let mut changed = false;
-    match field.kind {
-        Kind::Bool => {
-            let mut b = v.as_bool().unwrap_or(false);
+    // Caption column.
+    match (field.kind, layout::auto_sel_bit(field.path)) {
+        (_, Some(bit)) => {
+            // cbAutoSel*Enabled: the box switches the count beside it.
+            ui.horizontal(|ui| {
+                ui.add_space(pad);
+                let mut on = *mask & bit != 0;
+                if ui.checkbox(&mut on, label.clone()).changed() {
+                    *mask ^= bit;
+                }
+            });
+        }
+        (Kind::Bool | Kind::Multiline, _) => {
             ui.label("");
-            if ui.checkbox(&mut b, label).changed() {
-                *v = toml::Value::Boolean(b);
-                changed = true;
-            }
         }
-        Kind::Int { min, max } => {
-            ui.label(label);
-            let mut n = v.as_integer().unwrap_or(min);
-            if ui.add(egui::DragValue::new(&mut n).range(min..=max)).changed() {
-                *v = toml::Value::Integer(n.clamp(min, max));
-                changed = true;
-            }
-        }
-        Kind::Text => {
-            ui.label(label);
-            let mut s = v.as_str().unwrap_or_default().to_owned();
-            if ui.add(egui::TextEdit::singleline(&mut s).desired_width(260.0)).changed() {
-                *v = toml::Value::String(s);
-                changed = true;
-            }
-        }
-        Kind::Multiline => {
-            ui.label(label);
-            let mut s = v.as_str().unwrap_or_default().replace(',', "\n");
-            if ui.add(egui::TextEdit::multiline(&mut s).desired_rows(4).desired_width(320.0)).changed() {
-                let joined = s.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(",");
-                *v = toml::Value::String(joined);
-                changed = true;
-            }
-        }
-        Kind::Choice { list_id, choices } => {
-            ui.label(label);
-            let labels = choice_labels(list_id, choices);
-            let current = v.as_str().unwrap_or_default().to_owned();
-            let mut index = choices.iter().position(|c| *c == current).unwrap_or(0);
-            let before = index;
-            egui::ComboBox::from_id_salt(("opt", field.path))
-                .selected_text(labels.get(index).cloned().unwrap_or_default())
-                .show_ui(ui, |ui| {
-                    for (i, text) in labels.iter().enumerate() {
-                        ui.selectable_value(&mut index, i, text);
-                    }
+        _ => {
+            ui.add_enabled_ui(enabled, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add_space(pad);
+                    ui.label(label.clone());
                 });
-            if index != before {
-                *v = toml::Value::String(choices[index].to_owned());
-                changed = true;
-            }
+            });
         }
     }
+    // Control column.
+    ui.add_enabled_ui(enabled, |ui| {
+        ui.horizontal(|ui| {
+            match field.kind {
+                Kind::Bool => {
+                    ui.add_space(pad);
+                    let mut b = v.as_bool().unwrap_or(false);
+                    if ui.checkbox(&mut b, label).changed() {
+                        *v = toml::Value::Boolean(b);
+                        changed = true;
+                    }
+                }
+                Kind::Int { min, max } => {
+                    let mut n = v.as_integer().unwrap_or(min);
+                    if ui.add(egui::DragValue::new(&mut n).range(min..=max)).changed() {
+                        *v = toml::Value::Integer(n.clamp(min, max));
+                        changed = true;
+                    }
+                }
+                Kind::Text => {
+                    let mut s = v.as_str().unwrap_or_default().to_owned();
+                    let mut edit = egui::TextEdit::singleline(&mut s).desired_width(260.0);
+                    if let Some(hint) = &hint {
+                        edit = edit.hint_text(hint.as_str());
+                    }
+                    if ui.add(edit).changed() {
+                        *v = toml::Value::String(s);
+                        changed = true;
+                    }
+                }
+                Kind::Multiline => {
+                    ui.add_space(pad);
+                    let mut s = v.as_str().unwrap_or_default().replace(',', "\n");
+                    let mut edit = egui::TextEdit::multiline(&mut s).desired_rows(4).desired_width(360.0);
+                    if let Some(hint) = &hint {
+                        edit = edit.hint_text(hint.as_str());
+                    }
+                    if ui.add(edit).changed() {
+                        let joined =
+                            s.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(",");
+                        *v = toml::Value::String(joined);
+                        changed = true;
+                    }
+                }
+                Kind::Choice { list_id, choices } => {
+                    let labels = choice_labels(list_id, choices);
+                    let current = v.as_str().unwrap_or_default().to_owned();
+                    let mut index = choices.iter().position(|c| *c == current).unwrap_or(0);
+                    let before = index;
+                    egui::ComboBox::from_id_salt(("opt", field.path))
+                        .selected_text(labels.get(index).cloned().unwrap_or_default())
+                        .show_ui(ui, |ui| {
+                            for (i, text) in labels.iter().enumerate() {
+                                ui.selectable_value(&mut index, i, text);
+                            }
+                        });
+                    if index != before {
+                        *v = toml::Value::String(choices[index].to_owned());
+                        changed = true;
+                    }
+                }
+            }
+            if let Some(unit) = field.unit.text() {
+                ui.label(unit);
+            }
+        });
+    });
     ui.end_row();
     changed
 }

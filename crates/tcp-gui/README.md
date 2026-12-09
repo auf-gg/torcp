@@ -2,8 +2,18 @@
 
 `cargo run -p tcp-gui -- --demo` renders deterministic, synthetic relay/circuit/log/traffic
 data. Without `--demo`, no Tor process or networking is started; commands report that
-the runtime adapter is not connected. The seven Options tab bodies are intentionally
-placeholders. Their reset/list previews only edit a GUI draft, never `torrc`.
+the runtime adapter is not connected.
+
+## Options
+
+Plain settings come from the generated `ui/options/spec.rs` (`tools/gen_options.py`:
+tab, group box, kind, range, unit label, placeholder and Delphi string IDs, read from
+Main.dfm and Languages.pas). `ui/options/layout.rs` is written by hand: the tabs stay one
+scrolling column (a deliberate choice over Main.dfm's fixed multi-column pages), so it
+lists the sections and their field order, indents sub-options as Main.dfm does and holds
+the enable rules of the `Check*Controls` procedures. A test fails when a generated field is
+neither placed nor listed as hidden. Collections and the country filter grid have editors
+in `ui/options/special.rs`.
 
 ## Integration boundary
 
