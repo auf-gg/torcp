@@ -1615,9 +1615,11 @@ impl Controller {
 
     fn publish_relays(&mut self) {
         let revision = self.next_revision();
+        // CalculateTotals also refreshes each router's ALIVE parameter, which the relay rows show.
+        let totals = self.db.country_totals(self.settings.filter.exclude_bridges_when_counting);
         let rows = rows::relay_rows(&self.db, &self.geoip, &self.relay_filter, self.settings.routers.routers_show_flags_hint);
         self.emit(AppEvent::Rows { kind: GridKind::Relays, revision, rows });
-        let rows = rows::country_rows(&self.db, &self.geoip);
+        let rows = rows::country_rows(&totals);
         self.emit(AppEvent::Rows { kind: GridKind::Countries, revision, rows });
     }
 

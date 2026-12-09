@@ -42,7 +42,8 @@ impl OptionsViewState {
         self.draft != self.applied
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, commands: &mut Vec<AppCommand>) {
+    /// `countries`: the `GridKind::Countries` rows, the relay totals of the filter tab.
+    pub fn show(&mut self, ui: &mut egui::Ui, commands: &mut Vec<AppCommand>, countries: &[crate::widgets::grid::GridRow]) {
         let tabs = [
             (Tab::General, tr("118", "General")),
             (Tab::Network, tr("119", "Network")),
@@ -61,13 +62,13 @@ impl OptionsViewState {
         let tab = tabs[self.tab.min(tabs.len() - 1)].0;
         let footer = 34.0;
         egui::ScrollArea::vertical()
-            .id_salt("options-body")
+            .id_salt(("options-body", tab as u8))
             .max_height((ui.available_height() - footer).max(100.0))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 special::before_fields(ui, tab, &mut self.draft);
                 generic_fields(ui, tab, &mut self.draft);
-                special::after_fields(ui, tab, &mut self.draft);
+                special::after_fields(ui, tab, &mut self.draft, countries);
                 if tab == Tab::Network {
                     special::exit_proxies(ui, &mut self.draft, &self.exit_checks, commands);
                 }

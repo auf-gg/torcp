@@ -416,7 +416,10 @@ impl App {
                     ui.small(tr("gui.demo.banner", "DEMO · Synthetic data only. No Tor process or network connection is active."));
                 }
                 match self.views.panel {
-                    Panel::Options => self.views.options.show(ui, &mut self.commands),
+                    Panel::Options => {
+                        let views = &mut self.views;
+                        views.options.show(ui, &mut self.commands, &views.relays.countries.rows);
+                    }
                     Panel::Log => self.log_panel(ui),
                     Panel::Status => {
                         let period = self.views.status.graph.period;

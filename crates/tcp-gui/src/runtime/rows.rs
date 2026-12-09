@@ -166,29 +166,31 @@ pub fn relay_rows(
         .collect()
 }
 
-/// Countries grid: country, relays, guards, exits.
-pub fn country_rows(db: &RouterDb, geoip: &GeoIpDb) -> Vec<GridRow> {
-    let mut totals: BTreeMap<String, (u32, u32, u32)> = BTreeMap::new();
-    for r in db.routers.values() {
-        let entry = totals.entry(router_country(db, geoip, r)).or_default();
-        entry.0 += 1;
-        if r.flags.contains(RouterFlags::GUARD) {
-            entry.1 += 1;
-        }
-        if r.flags.contains(RouterFlags::EXIT) && !r.flags.contains(RouterFlags::BAD_EXIT) {
-            entry.2 += 1;
-        }
-    }
+/// Countries grid (`CountryTotals` of `ShowFilter`), one row per country with relays, the id
+/// being its code: country, relays, guards, exits, bridges, alive, average ping. A zero
+/// reads `NONE_CHAR` and sorts first, as in sgFilter.
+pub fn country_rows(totals: &BTreeMap<tcp_core::model::CountryId, tcp_core::routers::CountryTotals>) -> Vec<GridRow> {
+    let none = || GridCell::number(tcp_core::consts::NONE_CHAR.to_string(), 0);
+    let count = |n: u32| if n == 0 { none() } else { GridCell::number(n.to_string(), n) };
     totals
-        .into_iter()
-        .map(|(code, (all, guards, exits))| GridRow {
-            id: code.clone(),
-            cells: vec![
-                country_cell(&code),
-                GridCell::number(all.to_string(), all),
-                GridCell::number(guards.to_string(), guards),
-                GridCell::number(exits.to_string(), exits),
-            ],
+        .iter()
+        .map(|(id, t)| {
+            let code = country_code(*id);
+            let ping = t
+                .average_ping()
+                .map_or_else(none, |ms| GridCell::number(format!("{ms} {}", tr("379", "ms")), ms));
+            GridRow {
+                id: code.to_owned(),
+                cells: vec![
+                    country_cell(code),
+                    count(t.relays),
+                    count(t.guards),
+                    count(t.exits),
+                    count(t.bridges),
+                    count(t.alive),
+                    ping,
+                ],
+            }
         })
         .collect()
 }

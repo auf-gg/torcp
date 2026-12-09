@@ -11,6 +11,7 @@ use tcp_core::settings::{
 
 use super::Tab;
 use crate::i18n_shim::tr;
+use crate::widgets::grid::{GridCell, GridRow};
 
 /// Paths rendered here, which the options layout must not place (checked by its test).
 #[cfg(test)]
@@ -34,7 +35,6 @@ pub fn before_fields(ui: &mut egui::Ui, tab: Tab, draft: &mut Settings) {
     }
     if tab == Tab::Filter {
         templates(ui, draft);
-        country_filter(ui, draft);
     }
 }
 
@@ -95,8 +95,9 @@ fn templates(ui: &mut egui::Ui, draft: &mut Settings) {
     ui.data_mut(|d| d.insert_temp(id, name));
 }
 
-pub fn after_fields(ui: &mut egui::Ui, tab: Tab, draft: &mut Settings) {
+pub fn after_fields(ui: &mut egui::Ui, tab: Tab, draft: &mut Settings, countries: &[GridRow]) {
     match tab {
+        Tab::Filter => country_filter(ui, draft, countries),
         Tab::Network => {
             bridges(ui, draft);
             transports(ui, draft);
@@ -232,53 +233,225 @@ fn set_code(list: &mut String, code: &str, on: bool) {
     *list = items.iter().map(|c| format!("{{{c}}}")).collect::<Vec<_>>().join(",");
 }
 
-/// `sgFilter`: per-country Entry/Middle/Exit selection (`ChangeFilter`).
-fn country_filter(ui: &mut egui::Ui, draft: &mut Settings) {
-    let entry = codes(&draft.filter.entry_nodes);
-    let middle = codes(&draft.filter.middle_nodes);
-    let exit = codes(&draft.filter.exit_nodes);
-    let mut rows: Vec<(String, &str)> = COUNTRY_CODES[..MAX_COUNTRIES]
-        .iter()
-        .filter(|c| **c != "??")
-        .map(|c| (tr(c, c), *c))
+/// Adds or removes the `{cc}` item of a node list, keeping its other items as they are.
+fn set_country_item(list: &mut String, code: &str, on: bool) {
+    let item = format!("{{{code}}}");
+    let mut items: Vec<String> = list
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case(&item))
+        .map(str::to_owned)
         .collect();
-    rows.sort();
-    ui.group(|ui| {
-        ui.set_width(ui.available_width() - 8.0);
-        ui.strong(tr("120", "Filter"));
-        ui.label(format!(
-            "{}: {}   {}: {}   {}: {}",
-            tr("gui.entry", "Entry"),
-            entry.len(),
-            tr("gui.middle", "Middle"),
-            middle.len(),
-            tr("gui.exit", "Exit"),
-            exit.len()
-        ));
-        egui::ScrollArea::vertical().id_salt("country-filter").max_height(260.0).show(ui, |ui| {
-            egui::Grid::new("country-filter-grid").num_columns(4).striped(true).show(ui, |ui| {
-                ui.strong(tr("114", "Country"));
-                ui.strong(tr("gui.entry", "Entry"));
-                ui.strong(tr("gui.middle", "Middle"));
-                ui.strong(tr("gui.exit", "Exit"));
-                ui.end_row();
-                for (name, code) in rows {
-                    ui.label(format!("{name} ({code})"));
-                    for (list, set) in [
-                        (&mut draft.filter.entry_nodes, &entry),
-                        (&mut draft.filter.middle_nodes, &middle),
-                        (&mut draft.filter.exit_nodes, &exit),
-                    ] {
-                        let mut on = set.iter().any(|c| c == code);
-                        if ui.checkbox(&mut on, "").changed() {
-                            set_code(list, code, on);
-                        }
+    if on {
+        items.push(item);
+    }
+    *list = items.join(",");
+}
+
+/// sgFilter columns after ID, flag and name: `CountryTotals` cells of a `GridKind::Countries`
+/// row (relays, guards, exits, bridges, alive, ping), then the four node-type columns.
+const FILTER_STATS: usize = 6;
+const FILTER_LISTS: usize = 4;
+
+/// One sgFilter row.
+struct FilterRow<'a> {
+    code: &'static str,
+    name: String,
+    stats: Option<&'a [GridCell]>,
+    /// Entry, middle, exit, exclude.
+    lists: [bool; FILTER_LISTS],
+}
+
+impl FilterRow<'_> {
+    fn stat(&self, i: usize) -> (&str, i128) {
+        self.stats
+            .and_then(|cells| cells.get(1 + i))
+            .map_or((NONE, 0), |c| (c.text.as_str(), c.number.unwrap_or(0)))
+    }
+}
+
+const NONE: &str = "-";
+
+/// `ShowFilter`/`ChangeFilter`: countries with their relay totals and the entry, middle, exit
+/// and exclude switches. An excluded country is in none of the other lists.
+fn country_filter(ui: &mut egui::Ui, draft: &mut Settings, countries: &[GridRow]) {
+    use crate::icons::main as icon;
+    use egui_extras::{Column, TableBuilder};
+
+    let lists = [
+        codes(&draft.filter.entry_nodes),
+        codes(&draft.filter.middle_nodes),
+        codes(&draft.filter.exit_nodes),
+        country_items(&draft.routers.exclude_nodes),
+    ];
+    let stats: std::collections::HashMap<&str, &[GridCell]> =
+        countries.iter().map(|r| (r.id.as_str(), r.cells.as_slice())).collect();
+    let query_id = ui.scope_id().with("filter-query");
+    let mut query: String = ui.data_mut(|d| d.get_temp(query_id).unwrap_or_default());
+    let terms: Vec<String> = query
+        .split([',', ' '])
+        .map(|t| t.trim().trim_matches(['{', '}']).to_lowercase())
+        .filter(|t| !t.is_empty())
+        .collect();
+    let any_selected = lists.iter().any(|l| !l.is_empty());
+    let hide_unused = draft.filter.filter_hide_unused && any_selected;
+    let all: Vec<FilterRow> = COUNTRY_CODES[..MAX_COUNTRIES]
+        .iter()
+        .map(|code| FilterRow {
+            code,
+            name: tr(code, code),
+            stats: stats.get(code).copied(),
+            lists: std::array::from_fn(|i| lists[i].iter().any(|c| c == code)),
+        })
+        .collect();
+    let total = all.len();
+    let mut rows: Vec<FilterRow> = all
+        .into_iter()
+        .filter(|row| {
+            if terms.is_empty() {
+                !hide_unused || row.stat(0).1 > 0 || row.lists.iter().any(|on| *on)
+            } else {
+                terms.iter().any(|t| row.code.starts_with(t.as_str()) || row.name.to_lowercase().contains(t.as_str()))
+            }
+        })
+        .collect();
+
+    // GridSort: a header click sorts by that column, a second click reverses it.
+    let sort_id = ui.scope_id().with("filter-sort");
+    let (sort_col, descending): (usize, bool) = ui.data_mut(|d| d.get_temp(sort_id).unwrap_or((3, true)));
+    rows.sort_by(|a, b| {
+        let order = match sort_col {
+            0 => a.code.cmp(b.code),
+            2 => a.name.cmp(&b.name),
+            c @ 3..=8 => a.stat(c - 3).1.cmp(&b.stat(c - 3).1).then_with(|| a.name.cmp(&b.name)),
+            c @ 9..=12 => a.lists[c - 9].cmp(&b.lists[c - 9]).then_with(|| a.name.cmp(&b.name)),
+            _ => a.name.cmp(&b.name),
+        };
+        if descending { order.reverse() } else { order }
+    });
+
+    // lbFilterEntry/Middle/Exit/Exclude, edFilterQuery and lbFilterCount.
+    ui.horizontal(|ui| {
+        ui.label(format!("{}:", tr("643", "Total selected")));
+        for (i, image) in [icon::ENTRY, icon::MIDDLE, icon::EXIT, icon::EXCLUDE].into_iter().enumerate() {
+            ui.add(crate::icons::main(ui, image));
+            ui.label(lists[i].len().to_string());
+            ui.add_space(6.0);
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let shown = tr("321", "Shown: %d of %d").replacen("%d", &rows.len().to_string(), 1).replacen("%d", &total.to_string(), 1);
+            ui.label(shown);
+            ui.add(egui::TextEdit::singleline(&mut query).hint_text(tr("706", "Quick search")).desired_width(150.0));
+        });
+    });
+    ui.data_mut(|d| d.insert_temp(query_id, query));
+
+    let header = tcp_core::i18n::current().array("FilterHeader").to_vec();
+    let caption = |i: usize, fallback: &str| header.get(i).cloned().unwrap_or_else(|| fallback.to_owned());
+    // The table takes the rest of the visible options page.
+    let height = (ui.clip_rect().bottom() - ui.cursor().top() - 12.0).max(200.0);
+    let mut toggles: Vec<(&'static str, usize, bool)> = Vec::new();
+    let mut sort_click = None;
+    TableBuilder::new(ui)
+        .id_salt("country-filter")
+        .striped(true)
+        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+        .column(Column::exact(32.0))
+        .column(Column::exact(24.0))
+        .column(Column::remainder().at_least(140.0).clip(true))
+        .columns(Column::exact(54.0), FILTER_STATS)
+        .columns(Column::exact(24.0), FILTER_LISTS)
+        .min_scrolled_height(height)
+        .max_scroll_height(height)
+        .header(22.0, |mut row| {
+            let mut head = |row: &mut egui_extras::TableRow, col: usize, content: &dyn Fn(&mut egui::Ui) -> egui::Response| {
+                row.col(|ui| {
+                    let response = content(ui).interact(egui::Sense::click());
+                    if response.clicked() {
+                        sort_click = Some(col);
                     }
-                    ui.end_row();
+                    if sort_col == col {
+                        ui.add(crate::icons::main(ui, if descending { icon::SORT_DESC } else { icon::SORT_ASC }));
+                    }
+                });
+            };
+            head(&mut row, 0, &|ui| ui.strong(caption(0, "ID")));
+            head(&mut row, 1, &|ui| ui.add(crate::icons::main(ui, icon::FLAG)));
+            head(&mut row, 2, &|ui| ui.strong(caption(2, "Country")));
+            for (i, fallback) in ["Total", "Entry", "Exit", "Bridges", "Alive", "Σ ping"].iter().enumerate() {
+                head(&mut row, 3 + i, &|ui| ui.strong(caption(3 + i, fallback)));
+            }
+            for (i, image) in [icon::ENTRY, icon::MIDDLE, icon::EXIT, icon::EXCLUDE].into_iter().enumerate() {
+                head(&mut row, 9 + i, &|ui| ui.add(crate::icons::main(ui, image)));
+            }
+        })
+        .body(|body| {
+            body.rows(20.0, rows.len(), |mut row| {
+                let r = &rows[row.index()];
+                row.col(|ui| {
+                    ui.label(r.code.to_uppercase());
+                });
+                row.col(|ui| {
+                    if let Some(flag) = crate::icons::flag(ui.ctx(), r.code) {
+                        ui.add(flag);
+                    }
+                });
+                row.col(|ui| {
+                    ui.label(&r.name);
+                });
+                for i in 0..FILTER_STATS {
+                    row.col(|ui| {
+                        ui.with_layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
+                            ui.label(r.stat(i).0);
+                        });
+                    });
+                }
+                for i in 0..FILTER_LISTS {
+                    row.col(|ui| {
+                        let mut on = r.lists[i];
+                        if ui.checkbox(&mut on, "").changed() {
+                            toggles.push((r.code, i, on));
+                        }
+                    });
                 }
             });
         });
-    });
+    if let Some(col) = sort_click {
+        let next = if col == sort_col { (col, !descending) } else { (col, col >= 3) };
+        ui.data_mut(|d| d.insert_temp(sort_id, next));
+    }
+    for (code, list, on) in toggles {
+        let f = &mut draft.filter;
+        if list == 3 {
+            // Excluding a country clears its other columns and switches the exclude list on.
+            set_country_item(&mut draft.routers.exclude_nodes, code, on);
+            if on {
+                for l in [&mut f.entry_nodes, &mut f.middle_nodes, &mut f.exit_nodes] {
+                    set_code(l, code, false);
+                }
+                if draft.lists.use_exclude_nodes == 0 {
+                    draft.lists.use_exclude_nodes = 1;
+                }
+            }
+        } else {
+            let target = [&mut f.entry_nodes, &mut f.middle_nodes, &mut f.exit_nodes];
+            if let Some(l) = target.into_iter().nth(list) {
+                set_code(l, code, on);
+            }
+            if on {
+                set_country_item(&mut draft.routers.exclude_nodes, code, false);
+            }
+        }
+    }
+}
+
+/// Country codes among the items of a node list (`{cc}`).
+fn country_items(list: &str) -> Vec<String> {
+    list.split(',')
+        .map(str::trim)
+        .filter(|s| s.starts_with('{') && s.ends_with('}'))
+        .map(|s| s.trim_matches(['{', '}']).to_lowercase())
+        .collect()
 }
 
 /// `meNodesList` per list type with the `lbFavorites*` enable switches.
@@ -543,4 +716,19 @@ fn language(ui: &mut egui::Ui, draft: &mut Settings) {
             });
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn excluding_a_country_keeps_the_other_items_of_the_list() {
+        let mut list = "ABCDEF0123456789ABCDEF0123456789ABCDEF01,{ru},192.0.2.1".to_owned();
+        set_country_item(&mut list, "de", true);
+        assert_eq!(list, "ABCDEF0123456789ABCDEF0123456789ABCDEF01,{ru},192.0.2.1,{de}");
+        set_country_item(&mut list, "ru", false);
+        assert_eq!(list, "ABCDEF0123456789ABCDEF0123456789ABCDEF01,192.0.2.1,{de}");
+        assert_eq!(country_items(&list), ["de"]);
+    }
 }
