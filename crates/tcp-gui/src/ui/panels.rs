@@ -114,44 +114,91 @@ fn hide_traffic(cols: &mut Vec<GridColumn>, show: bool, indexes: &[usize]) {
     }
 }
 
+/// A caption right-aligned in its grid column, as the Delphi `taRightJustify` labels.
+fn caption(ui: &mut Ui, text: String) {
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.label(format!("{text}:"));
+    });
+}
+
+/// `gbTraffic`/`gbMaxTraffic`/`gbSession`/`gbTotal`: a group box with two captioned values.
+fn counter_group(ui: &mut Ui, id: &str, title: String, rows: [(String, String); 2], hint: Option<String>) {
+    let response = ui
+        .group(|ui| {
+            ui.set_width(150.0);
+            ui.strong(title);
+            egui::Grid::new(("status-counter", id)).num_columns(2).spacing([4.0, 2.0]).show(ui, |ui| {
+                for (label, value) in rows {
+                    caption(ui, label);
+                    ui.label(value);
+                    ui.end_row();
+                }
+            });
+        })
+        .response;
+    if let Some(hint) = hint {
+        response.on_hover_text(hint);
+    }
+}
+
+/// `paStatus`: traffic counters, the speed graph, `gbInfo` and `gbServerInfo`.
 pub fn status(
     ui: &mut Ui,
     graph: &mut TrafficGraph,
     samples: &[tcp_core::model::SpeedSample],
     status: &ClientStatus,
+    settings: &tcp_core::settings::Settings,
 ) {
+    use crate::widgets::traffic::speed;
+    let (download, upload) = (tr("212", "Download"), tr("213", "Upload"));
+    let (received, sent) = (tr("214", "Received"), tr("215", "Sent"));
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
-            ui.set_width(160.0);
             let last = samples.last().copied().unwrap_or_default();
-            for (label, down, up) in [
-                (
-                    tr("211", "Speed"),
-                    crate::widgets::traffic::speed(last.down.into()),
-                    crate::widgets::traffic::speed(last.up.into()),
-                ),
-                (
-                    tr("229", "Total per session"),
-                    bytes(status.received),
-                    bytes(status.sent),
-                ),
-            ]
-            .into_iter()
-            .chain(status.totals.map(|t| {
-                let since = chrono::DateTime::from_timestamp(t.since, 0)
-                    .map(|d| d.with_timezone(&chrono::Local).format("%d.%m.%Y").to_string())
-                    .unwrap_or_default();
-                (format!("{} ({since})", tr("203", "Total")), bytes(t.received), bytes(t.sent))
-            }))
-            {
-                ui.group(|ui| {
-                    ui.set_min_width(145.0);
-                    ui.strong(label);
-                    ui.label(format!("↓ {down}"));
-                    ui.label(format!("↑ {up}"));
-                });
-                ui.add_space(8.0);
-            }
+            counter_group(
+                ui,
+                "speed",
+                tr("211", "Speed"),
+                [(download.clone(), speed(last.down.into())), (upload.clone(), speed(last.up.into()))],
+                None,
+            );
+            // MaxDLSpeed/MaxULSpeed over the kept samples.
+            let max_down = samples.iter().map(|s| s.down).max().unwrap_or(0);
+            let max_up = samples.iter().map(|s| s.up).max().unwrap_or(0);
+            counter_group(
+                ui,
+                "max",
+                tr("175", "Maximum"),
+                [(download, speed(max_down.into())), (upload, speed(max_up.into()))],
+                None,
+            );
+            counter_group(
+                ui,
+                "session",
+                tr("229", "Total per session"),
+                [(received.clone(), bytes(status.received)), (sent.clone(), bytes(status.sent))],
+                None,
+            );
+            // miEnableTotalsCounter off: ∞ and no hint; on: the start date as the hint.
+            let infinity = tcp_core::consts::INFINITY_CHAR.to_string();
+            let (total_down, total_up, hint) = match status.totals {
+                Some(t) => {
+                    let since = (t.since > 0)
+                        .then(|| chrono::DateTime::from_timestamp(t.since, 0))
+                        .flatten()
+                        .map(|d| d.with_timezone(&chrono::Local).format("%d.%m.%Y %H:%M:%S").to_string())
+                        .map(|date| tr("402", "Accounting start: %s").replace("%s", &date));
+                    (bytes(t.received), bytes(t.sent), since)
+                }
+                None => (infinity.clone(), infinity, None),
+            };
+            counter_group(
+                ui,
+                "total",
+                tr("403", "Total for all time"),
+                [(received, total_down), (sent, total_up)],
+                hint,
+            );
         });
         ui.vertical(|ui| {
             ui.set_width(ui.available_width());
@@ -159,53 +206,103 @@ pub fn status(
             graph.show(ui, samples);
         });
     });
-    ui.separator();
+    ui.add_space(4.0);
+    status_info(ui, status, settings);
+    if let Some(server) = &status.server {
+        ui.add_space(4.0);
+        server_info(ui, server);
+    }
+}
+
+/// `gbInfo`: two columns of right-aligned captions, as in Main.dfm.
+fn status_info(ui: &mut Ui, status: &ClientStatus, settings: &tcp_core::settings::Settings) {
+    let or_disabled = |s: &str| if s.is_empty() { tr("226", "Disabled") } else { s.to_owned() };
+    let version = if status.version.is_empty() { tr("110", "Not defined") } else { status.version.clone() };
+    let profile = if status.profile == "User" { tr("104", "Default") } else { status.profile.clone() };
+    let filter_mode = {
+        use tcp_core::settings::FilterMode;
+        let index = match settings.filter.filter_mode {
+            FilterMode::None => 0,
+            FilterMode::Countries => 1,
+            FilterMode::Favorites => 2,
+        };
+        let modes = tr("165", "No filtering,Selected countries,Favorite nodes");
+        modes.split(',').nth(index).unwrap_or_default().trim().to_owned()
+    };
+    let s = &settings.scanner;
+    let scanner = if s.enable_ping_measure || s.enable_detect_alive_nodes {
+        if s.auto_scan_new_nodes { tr("380", "Automatic mode") } else { tr("381", "Manual mode") }
+    } else {
+        tr("226", "Disabled")
+    };
+    let mut rows = vec![
+        [(tr("223", "Client version"), version), (tr("225", "SOCKS proxy"), or_disabled(&status.socks))],
+        [(tr("224", "Profile"), profile), (tr("593", "HTTP proxy"), or_disabled(&status.http))],
+        [(tr("599", "Filter mode"), filter_mode), (tr("444", "Network scanner"), scanner)],
+    ];
+    if settings.network.use_exit_chain {
+        rows.push([(tr("709", "Exit chain"), or_disabled(&status.exit_chain)), (String::new(), String::new())]);
+    }
     ui.group(|ui| {
         ui.set_width(ui.available_width() - 16.0);
         ui.strong(tr("222", "Information"));
-        egui::Grid::new("client-info")
-            .num_columns(2)
-            .spacing([40.0, 8.0])
-            .show(ui, |ui| {
-                ui.label(format!(
-                    "{}: {}",
-                    tr("223", "Client version"),
-                    status.version
-                ));
-                ui.label(format!("{}: {}", tr("224", "Profile"), status.profile));
-                ui.end_row();
-                let or_disabled = |s: &str| if s.is_empty() { tr("226", "Disabled") } else { s.to_owned() };
-                ui.label(format!("{}: {}", tr("225", "SOCKS proxy"), or_disabled(&status.socks)));
-                ui.label(format!("{}: {}", tr("593", "HTTP proxy"), or_disabled(&status.http)));
-                ui.end_row();
-                ui.label(format!("{}: {}", tr("709", "Exit chain"), or_disabled(&status.exit_chain)));
-                if let Some(server) = &status.server {
-                    let none = tr("260", "Not defined");
-                    let or_none = |s: &str| if s.is_empty() { none.clone() } else { s.to_owned() };
-                    ui.end_row();
-                    ui.label(format!("{}: {}", tr("gui.server.address", "Server address"), or_none(&server.address)));
+        egui::Grid::new("client-info").num_columns(4).spacing([6.0, 4.0]).show(ui, |ui| {
+            for row in rows {
+                for (column, (label, value)) in row.into_iter().enumerate() {
+                    if label.is_empty() {
+                        ui.label("");
+                    } else {
+                        caption(ui, label);
+                    }
+                    // The first value column keeps the second one apart, as lbClientVersion does.
                     ui.horizontal(|ui| {
-                        ui.label(format!("{}: {}", tr("gui.server.fingerprint", "Fingerprint"), or_none(&server.fingerprint)));
-                        if !server.fingerprint.is_empty() && crate::icons::menu_button(ui, crate::icons::menu::COPY).clicked() {
-                            ui.ctx().copy_text(server.fingerprint.clone());
+                        if column == 0 {
+                            ui.set_min_width(180.0);
                         }
+                        ui.label(value);
                     });
-                    if !server.bridge_line.is_empty() {
-                        ui.end_row();
-                        ui.horizontal(|ui| {
-                            ui.label(format!("{}: {}", tr("gui.server.bridge", "Bridge"), server.bridge_line));
-                            if crate::icons::menu_button(ui, crate::icons::menu::COPY).clicked() {
-                                ui.ctx().copy_text(server.bridge_line.clone());
-                            }
-                        });
-                    }
-                    if !server.upnp.is_empty() {
-                        ui.end_row();
-                        ui.label(format!("UPnP: {}", server.upnp));
-                    }
                 }
                 ui.end_row();
+            }
+        });
+    });
+}
+
+/// `gbServerInfo`, shown in relay and bridge modes.
+fn server_info(ui: &mut Ui, server: &crate::view_model::ServerInfo) {
+    let none = tr("260", "Not defined");
+    let or_none = |s: &str| if s.is_empty() { none.clone() } else { s.to_owned() };
+    ui.group(|ui| {
+        ui.set_width(ui.available_width() - 16.0);
+        ui.strong(tr("121", "Server"));
+        egui::Grid::new("server-info").num_columns(2).spacing([6.0, 4.0]).show(ui, |ui| {
+            caption(ui, tr("gui.server.address", "Server address"));
+            ui.label(or_none(&server.address));
+            ui.end_row();
+            caption(ui, tr("gui.server.fingerprint", "Fingerprint"));
+            ui.horizontal(|ui| {
+                ui.label(or_none(&server.fingerprint));
+                if !server.fingerprint.is_empty() && crate::icons::menu_button(ui, crate::icons::menu::COPY).clicked() {
+                    ui.ctx().copy_text(server.fingerprint.clone());
+                }
             });
+            ui.end_row();
+            if !server.bridge_line.is_empty() {
+                caption(ui, tr("gui.server.bridge", "Bridge"));
+                ui.horizontal(|ui| {
+                    ui.add(egui::Label::new(&server.bridge_line).truncate());
+                    if crate::icons::menu_button(ui, crate::icons::menu::COPY).clicked() {
+                        ui.ctx().copy_text(server.bridge_line.clone());
+                    }
+                });
+                ui.end_row();
+            }
+            if !server.upnp.is_empty() {
+                caption(ui, "UPnP".to_owned());
+                ui.label(&server.upnp);
+                ui.end_row();
+            }
+        });
     });
 }
 

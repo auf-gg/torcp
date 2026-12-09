@@ -417,7 +417,7 @@ impl App {
                     Panel::Log => self.log_panel(ui),
                     Panel::Status => {
                         let period = self.views.status.graph.period;
-                        panels::status(ui, &mut self.views.status.graph, self.samples.make_contiguous(), &self.status);
+                        panels::status(ui, &mut self.views.status.graph, self.samples.make_contiguous(), &self.status, &self.views.options.applied);
                         if self.views.status.graph.period != period {
                             self.store_traffic_period();
                         }
@@ -509,7 +509,8 @@ impl App {
                         }
                         if ui.button(tr("319", "Exit")).clicked() { self.commands.push(AppCommand::Exit); }
                     });
-                    ellipsis_label(ui, format!("Tor {} · {}", self.status.version, self.status.profile));
+                    let profile = if self.status.profile == "User" { tr("104", "Default") } else { self.status.profile.clone() };
+                    ellipsis_label(ui, format!("Tor {} · {profile}", self.status.version));
                 });
             }
         });

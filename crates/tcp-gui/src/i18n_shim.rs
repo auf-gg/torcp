@@ -32,6 +32,36 @@ fn system_language_for_tag(tag: &str) -> i64 {
     find(code).or_else(|| find("en")).unwrap_or(1049)
 }
 
+/// `FormatSettings.DecimalSeparator`: Delphi's `FloatToStrF` (in `BytesFormat`) writes the
+/// OS locale's separator, not the interface language's, so "0,0 Б" on a Russian system.
+pub fn decimal_separator() -> char {
+    static SEPARATOR: std::sync::LazyLock<char> =
+        std::sync::LazyLock::new(|| decimal_separator_for_tag(&sys_locale::get_locale().unwrap_or_default()));
+    *SEPARATOR
+}
+
+/// CLDR decimal separators: a comma for these languages, minus the regions that use a
+/// point (Swiss German and Italian, Spanish of the Americas).
+fn decimal_separator_for_tag(tag: &str) -> char {
+    const COMMA: &[&str] = &[
+        "af", "az", "be", "bg", "bs", "ca", "cs", "da", "de", "el", "es", "et", "eu", "fi", "fo", "fr", "gl",
+        "hr", "hu", "hy", "id", "is", "it", "ka", "kk", "ky", "lt", "lv", "mk", "mn", "nb", "nl", "nn", "no",
+        "pl", "pt", "ro", "ru", "sk", "sl", "sq", "sr", "sv", "tr", "uk", "uz", "vi",
+    ];
+    const POINT_REGIONS: &[(&str, &[&str])] = &[
+        ("de", &["ch", "li"]),
+        ("it", &["ch"]),
+        ("es", &["mx", "us", "pr", "do", "gt", "hn", "ni", "pa", "sv", "419"]),
+    ];
+    let mut parts = tag.split(['-', '_', '.', '@']).map(str::to_ascii_lowercase);
+    let language = parts.next().unwrap_or_default();
+    let region = parts.find(|p| p.len() == 2 || p.len() == 3 && p.bytes().all(|b| b.is_ascii_digit()));
+    let point_region = POINT_REGIONS
+        .iter()
+        .any(|(lang, regions)| *lang == language && region.as_deref().is_some_and(|r| regions.contains(&r)));
+    if COMMA.contains(&language.as_str()) && !point_region { ',' } else { '.' }
+}
+
 /// Switches the global language if `locale` differs from the current one.
 pub fn apply_language(locale: i64) {
     let code = language_for_locale(locale);
@@ -73,6 +103,24 @@ mod tests {
         assert_eq!(system_language_for_tag("fr-FR"), 1033);
         assert_eq!(system_language_for_tag(""), 1033);
         assert_eq!(language_for_locale(1031), "de");
+    }
+
+    #[test]
+    fn decimal_separator_follows_the_os_locale() {
+        for (tag, separator) in [
+            ("ru-RU", ','),
+            ("ru_RU.UTF-8", ','),
+            ("de-DE", ','),
+            ("de-CH", '.'),
+            ("es-ES", ','),
+            ("es-MX", '.'),
+            ("es-419", '.'),
+            ("en-US", '.'),
+            ("zh-CN", '.'),
+            ("", '.'),
+        ] {
+            assert_eq!(decimal_separator_for_tag(tag), separator, "{tag}");
+        }
     }
 
     /// Every `"gui.*"` id in the sources has all five languages, and the English

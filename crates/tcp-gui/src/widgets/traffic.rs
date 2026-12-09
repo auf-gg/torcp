@@ -31,14 +31,19 @@ pub fn speed(value: u64) -> String {
     format!("{}/{}", bytes(value), tr("180", "s"))
 }
 
-/// `BytesFormat` with the current language's size prefixes (`DEFAULT_PREFIXES`).
+/// `BytesFormat` with the current language's size prefixes (`DEFAULT_PREFIXES`) and the OS
+/// locale's decimal separator.
 pub fn bytes(value: u64) -> String {
     let lang = tcp_core::i18n::current();
     let labels: Vec<&str> = lang.prefixes().iter().map(String::as_str).collect();
-    if labels.is_empty() {
+    let text = if labels.is_empty() {
         tcp_core::format::bytes_format(value as f64, &["B", "KB", "MB", "GB", "TB", "PB", "EB"])
     } else {
         tcp_core::format::bytes_format(value as f64, &labels)
+    };
+    match crate::i18n_shim::decimal_separator() {
+        '.' => text,
+        separator => text.replacen('.', &separator.to_string(), 1),
     }
 }
 
@@ -141,7 +146,7 @@ impl TrafficGraph {
         painter.text(
             plot.right_bottom() + vec2(0.0, 8.0),
             Align2::RIGHT_TOP,
-            "0 s",
+            format!("0 {}", tr("180", "s")),
             FontId::proportional(11.0),
             ui.visuals().weak_text_color(),
         );
@@ -185,12 +190,6 @@ impl TrafficGraph {
                 ));
             }
         }
-        ui.label(format!(
-            "{}: ↓ {}   ↑ {}",
-            tr("175", "Maximum"),
-            speed(down_max.into()),
-            speed(up_max.into())
-        ));
     }
 }
 
