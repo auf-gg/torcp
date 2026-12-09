@@ -19,6 +19,9 @@ use crate::{
     widgets::helpers::ellipsis_label,
 };
 
+/// Width of the menu arrow beside a split button (a 16 px `lsMain` arrow and padding).
+const ARROW_WIDTH: f32 = 18.0;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum MinimizeOn {
@@ -537,19 +540,24 @@ impl App {
                         AppCommand::Stop
                     });
             }
-            let panel_width = ((ui.available_width() - 60.0) / 5.0).clamp(70.0, 130.0);
+            // Five panel buttons with their menu arrows, then sbStayOnTop and sbDecreaseForm.
+            let spacing = ui.spacing().item_spacing.x;
+            let tail = 2.0 * (32.0 + spacing);
+            let panel_width = ((ui.available_width() - tail) / 5.0 - spacing).clamp(90.0, 140.0);
             for panel in Panel::ALL {
                 let image = icons::button(ui, panel.icon());
-                let face = if self.window.compact {
-                    egui::Button::image(image).min_size(vec2(32.0, 32.0))
+                // A panel button and its menu arrow take exactly panel_width together.
+                let (face, size) = if self.window.compact {
+                    (egui::Button::image(image), vec2(32.0, 32.0))
                 } else {
-                    egui::Button::image_and_text(image, panel.label())
-                        .min_size(vec2(panel_width - 20.0, 32.0))
-                        .selected(self.views.panel == panel)
+                    (
+                        egui::Button::image_and_text(image, panel.label()).selected(self.views.panel == panel),
+                        vec2(panel_width - ARROW_WIDTH - 1.0, 32.0),
+                    )
                 };
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 1.0;
-                    let response = ui.add(face);
+                    let response = ui.add_sized(size, face);
                     if response.clicked() {
                         self.commands.push(AppCommand::ShowPanel(panel));
                     }
@@ -557,13 +565,30 @@ impl App {
                         .on_hover_text(panel.label())
                         .context_menu(|ui| self.panel_menu(ui, panel));
                     if !self.window.compact {
-                        let arrow = egui::Button::image(icons::main(ui, icons::main::SORT_DESC)).min_size(vec2(14.0, 32.0));
-                        egui::containers::menu::MenuButton::from_button(arrow).ui(ui, |ui| self.panel_menu(ui, panel));
+                        ui.scope(|ui| {
+                            ui.spacing_mut().button_padding.x = (ARROW_WIDTH - 16.0) / 2.0;
+                            let arrow = egui::Button::image(icons::main(ui, icons::main::SORT_DESC))
+                                .min_size(vec2(ARROW_WIDTH, 32.0));
+                            egui::containers::menu::MenuButton::from_button(arrow).ui(ui, |ui| self.panel_menu(ui, panel));
+                        });
                     }
                 });
             }
-            // sbDecreaseForm: the compact page has no such button, a panel button enlarges it.
+            // sbStayOnTop and sbDecreaseForm: the compact page has neither, a panel button
+            // enlarges it.
             if !self.window.compact {
+                let on_top = egui::Button::image(icons::button(ui, button::STAY_ON_TOP))
+                    .min_size(vec2(32.0, 32.0))
+                    .selected(self.window.stay_on_top);
+                if ui.add(on_top).on_hover_text(tr("145", "Stay on top")).clicked() {
+                    self.window.stay_on_top = !self.window.stay_on_top;
+                    ui.ctx().send_viewport_cmd(ViewportCommand::WindowLevel(if self.window.stay_on_top {
+                        WindowLevel::AlwaysOnTop
+                    } else {
+                        WindowLevel::Normal
+                    }));
+                    self.store_window_settings();
+                }
                 let decrease = egui::Button::image(icons::button(ui, button::DECREASE_FORM)).min_size(vec2(32.0, 32.0));
                 if ui.add(decrease).on_hover_text(tr("328", "Compact mode")).clicked() {
                     self.window.compact = true;
