@@ -186,7 +186,7 @@ pub fn status(
                     ui.label(format!("{}: {}", tr("gui.server.address", "Server address"), or_none(&server.address)));
                     ui.horizontal(|ui| {
                         ui.label(format!("{}: {}", tr("gui.server.fingerprint", "Fingerprint"), or_none(&server.fingerprint)));
-                        if !server.fingerprint.is_empty() && ui.small_button("⧉").clicked() {
+                        if !server.fingerprint.is_empty() && crate::icons::menu_button(ui, crate::icons::menu::COPY).clicked() {
                             ui.ctx().copy_text(server.fingerprint.clone());
                         }
                     });
@@ -194,7 +194,7 @@ pub fn status(
                         ui.end_row();
                         ui.horizontal(|ui| {
                             ui.label(format!("{}: {}", tr("gui.server.bridge", "Bridge"), server.bridge_line));
-                            if ui.small_button("⧉").clicked() {
+                            if crate::icons::menu_button(ui, crate::icons::menu::COPY).clicked() {
                                 ui.ctx().copy_text(server.bridge_line.clone());
                             }
                         });

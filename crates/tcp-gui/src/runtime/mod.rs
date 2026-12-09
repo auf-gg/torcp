@@ -608,6 +608,7 @@ impl Controller {
                         Ok(_) => {
                             self.status.exit_ip.clear();
                             self.status.country.clear();
+                            self.status.country_code.clear();
                             self.publish_status();
                             self.check_exit_soon();
                         }
@@ -925,6 +926,7 @@ impl Controller {
         self.status.state = ConnectionState::Stopped;
         self.status.exit_ip.clear();
         self.status.country.clear();
+        self.status.country_code.clear();
         self.publish_status();
         self.publish_circuits();
         if self.settings.main.use_network_cache {
@@ -1215,6 +1217,7 @@ impl Controller {
         let code = country_code(self.geoip.lookup(ip));
         self.status.exit_ip = ip.to_string();
         self.status.country = tr(code, code);
+        self.status.country_code = code.to_owned();
         self.publish_status();
     }
 

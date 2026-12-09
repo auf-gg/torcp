@@ -38,13 +38,15 @@ impl Panel {
             Self::Relays => tr("323", "Relays"),
         }
     }
-    pub fn glyph(self) -> &'static str {
+    /// `sbShow*` image in `lsButtons`.
+    pub fn icon(self) -> usize {
+        use crate::icons::button;
         match self {
-            Self::Options => "⚙",
-            Self::Log => "☷",
-            Self::Status => "↕",
-            Self::Circuits => "⇄",
-            Self::Relays => "☰",
+            Self::Options => button::OPTIONS,
+            Self::Log => button::LOG,
+            Self::Status => button::STATUS,
+            Self::Circuits => button::CIRCUITS,
+            Self::Relays => button::RELAYS,
         }
     }
 }

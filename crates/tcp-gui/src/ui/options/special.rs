@@ -79,7 +79,7 @@ fn templates(ui: &mut egui::Ui, draft: &mut Settings) {
                 if ui.small_button(tr("gui.tpl.load", "Load")).clicked() {
                     load = Some(template.clone());
                 }
-                if ui.small_button("✖").clicked() {
+                if crate::icons::menu_button(ui, crate::icons::menu::DELETE).clicked() {
                     delete = Some(key.clone());
                 }
             });
@@ -335,7 +335,7 @@ fn hidden_services(ui: &mut egui::Ui, draft: &mut Settings) {
                 ui.add(egui::DragValue::new(&mut hs.introduction_points).range(3..=20));
                 ui.label(tr("gui.hs.streams", "Max streams"));
                 ui.add(egui::DragValue::new(&mut hs.max_streams).range(0..=65535));
-                if ui.button("✖").clicked() {
+                if crate::icons::menu_button(ui, crate::icons::menu::DELETE).clicked() {
                     remove = Some(i);
                 }
             });
@@ -344,16 +344,16 @@ fn hidden_services(ui: &mut egui::Ui, draft: &mut Settings) {
                 ui.add_space(24.0);
                 if let Some(onion) = onion_address(&hs.name) {
                     ui.monospace(&onion);
-                    if ui.small_button("⧉").on_hover_text(tr("274", "Copy")).clicked() {
+                    if crate::icons::menu_button(ui, crate::icons::menu::COPY).on_hover_text(tr("274", "Copy")).clicked() {
                         ui.ctx().copy_text(onion.clone());
                     }
                     let port = hs.ports.first().map_or(80, |p| p.virtual_port);
-                    if ui.small_button("🌐").on_hover_text(format!("http://{onion}:{port}")).clicked() {
+                    if crate::icons::menu_button(ui, crate::icons::menu::OPEN_IN_BROWSER).on_hover_text(format!("http://{onion}:{port}")).clicked() {
                         let _ = crate::shell::open(format!("http://{onion}:{port}"));
                     }
                 }
                 if let Some(dir) = PATHS.get().map(|p| p.services_dir.join(&hs.name)).filter(|d| d.is_dir())
-                    && ui.small_button("📁").on_hover_text(tr("273", "Service Folder")).clicked()
+                    && crate::icons::menu_button(ui, crate::icons::menu::OPEN_FOLDER).on_hover_text(tr("273", "Service Folder")).clicked()
                 {
                     let _ = crate::shell::open_path(&dir);
                 }
@@ -367,7 +367,7 @@ fn hidden_services(ui: &mut egui::Ui, draft: &mut Settings) {
                     ui.add(egui::DragValue::new(&mut p.real_port).range(1..=65535));
                     ui.label("→ onion:");
                     ui.add(egui::DragValue::new(&mut p.virtual_port).range(1..=65535));
-                    if ui.small_button("✖").clicked() {
+                    if crate::icons::menu_button(ui, crate::icons::menu::DELETE).clicked() {
                         remove_port = Some(j);
                     }
                 });
@@ -421,7 +421,7 @@ pub fn exit_proxies(
                 ui.add(egui::TextEdit::singleline(&mut p.password).password(true).desired_width(90.0));
                 let key = format!("{}:{}:{}", p.host.trim_start_matches('[').trim_end_matches(']').to_lowercase(), p.port, p.user);
                 ui.label(checks.get(&key).cloned().unwrap_or_else(|| "-".into()));
-                if ui.small_button("✖").clicked() {
+                if crate::icons::menu_button(ui, crate::icons::menu::DELETE).clicked() {
                     remove = Some(i);
                 }
                 ui.end_row();
@@ -498,11 +498,11 @@ fn transports(ui: &mut egui::Ui, draft: &mut Settings) {
                         .and_then(|p| p.find_transport(t.handler.trim()))
                         .and_then(|f| f.parent().map(std::path::Path::to_path_buf));
                     if let Some(folder) = folder
-                        && ui.small_button("📁").on_hover_text(tr("587", "Transport Folder")).clicked()
+                        && crate::icons::menu_button(ui, crate::icons::menu::OPEN_FOLDER).on_hover_text(tr("587", "Transport Folder")).clicked()
                     {
                         let _ = crate::shell::open_path(&folder);
                     }
-                    if ui.small_button("✖").clicked() {
+                    if crate::icons::menu_button(ui, crate::icons::menu::DELETE).clicked() {
                         remove = Some(i);
                     }
                 });

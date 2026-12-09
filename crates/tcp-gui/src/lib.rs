@@ -5,6 +5,7 @@ pub mod demo;
 pub mod runtime;
 pub mod shell;
 pub mod i18n_shim;
+pub mod icons;
 pub mod theme;
 pub mod tray;
 pub mod ui;

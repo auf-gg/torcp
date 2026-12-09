@@ -20,6 +20,8 @@ pub struct ClientStatus {
     pub version: String,
     pub exit_ip: String,
     pub country: String,
+    /// Lower-case code of `country` (`imExitFlag`); empty when unknown.
+    pub country_code: String,
     pub profile: String,
     pub received: u64,
     pub sent: u64,
@@ -59,6 +61,7 @@ impl Default for ClientStatus {
             version: String::new(),
             exit_ip: String::new(),
             country: String::new(),
+            country_code: String::new(),
             profile: "User".into(),
             received: 0,
             sent: 0,

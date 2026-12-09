@@ -24,6 +24,8 @@ egui.workspace = true
 egui_extras.workspace = true
 tray-icon = { workspace = true, optional = true }
 sys-locale = "0.3"
+# Decodes the Delphi image lists in assets/icons (PNG strips).
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [features]
 default = ["tray"]
@@ -31,6 +33,3 @@ tray = ["dep:tray-icon", "dep:gtk"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = { version = "0.19", optional = true }
-
-[dev-dependencies]
-image = { version = "0.25", default-features = false, features = ["png"] }

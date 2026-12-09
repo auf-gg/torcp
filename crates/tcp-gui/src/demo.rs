@@ -28,6 +28,7 @@ impl DemoSource {
             version: "0.4.8.18".into(),
             exit_ip: "192.0.2.42".into(),
             country: "Germany".into(),
+            country_code: "de".into(),
             profile: "User · DEMO".into(),
             received: 214_000_000,
             sent: 128_000_000,

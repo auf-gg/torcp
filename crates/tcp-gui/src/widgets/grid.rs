@@ -524,18 +524,11 @@ fn paint_icon(ui: &mut Ui, icon: &CellIcon) {
             ui.label(glyph);
         }
         CellIcon::Country(code) => {
-            let (rect, response) = ui.allocate_exact_size(egui::vec2(18.0, 12.0), Sense::hover());
-            use egui::Color32 as C;
-            let colors = match code.as_str() {
-                "de" => [
-                    C::BLACK,
-                    C::from_rgb(205, 35, 35),
-                    C::from_rgb(240, 195, 40),
-                ],
-                "nl" => [C::from_rgb(190, 40, 50), C::WHITE, C::from_rgb(40, 65, 135)],
-                "ru" => [C::WHITE, C::from_rgb(40, 70, 180), C::from_rgb(195, 40, 40)],
-                "fr" => [C::from_rgb(45, 65, 150), C::WHITE, C::from_rgb(200, 55, 55)],
-                _ => {
+            // lsFlags; an unknown code shows as text.
+            let response = match crate::icons::flag(ui.ctx(), code) {
+                Some(flag) => ui.add(flag),
+                None => {
+                    let (rect, response) = ui.allocate_exact_size(egui::vec2(20.0, 13.0), Sense::hover());
                     ui.painter().text(
                         rect.center(),
                         egui::Align2::CENTER_CENTER,
@@ -543,24 +536,9 @@ fn paint_icon(ui: &mut Ui, icon: &CellIcon) {
                         egui::FontId::proportional(10.0),
                         ui.visuals().text_color(),
                     );
-                    response.on_hover_text(code.to_uppercase());
-                    return;
+                    response
                 }
             };
-            for (i, color) in colors.iter().enumerate() {
-                let r = if code == "fr" {
-                    egui::Rect::from_min_size(
-                        rect.min + egui::vec2(i as f32 * 6.0, 0.0),
-                        egui::vec2(6.0, 12.0),
-                    )
-                } else {
-                    egui::Rect::from_min_size(
-                        rect.min + egui::vec2(0.0, i as f32 * 4.0),
-                        egui::vec2(18.0, 4.0),
-                    )
-                };
-                ui.painter().rect_filled(r, 0, *color);
-            }
             response.on_hover_text(code.to_uppercase());
         }
     }

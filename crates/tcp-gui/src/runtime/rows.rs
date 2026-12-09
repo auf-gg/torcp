@@ -36,7 +36,7 @@ fn size_cell(n: u64) -> GridCell {
 pub fn ping_cell(ping: Ping) -> GridCell {
     match ping {
         Ping::None => GridCell::number("-".into(), i128::MAX - 1),
-        Ping::Dead => GridCell::number("✖".into(), i128::MAX),
+        Ping::Dead => GridCell::number(tcp_core::consts::INFINITY_CHAR.into(), i128::MAX),
         Ping::Ms(ms) => GridCell::number(format!("{ms} {}", tr("gui.ms", "ms")), ms),
     }
 }

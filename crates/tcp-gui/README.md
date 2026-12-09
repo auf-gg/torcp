@@ -73,8 +73,7 @@ together with the code.
   context menu. `GridColumn` defines type/alignment/initial width.
   For integer/size/params/flags cells supply `GridCell.number: Option<i128>` using the
   raw numeric value, **not** the formatted bytes/ping/flag text. `CellIcon` accepts
-  country codes, glyphs, or caller-owned texture IDs. Four demo flags are drawn
-  locally; other countries show their code until a complete icon atlas is supplied.
+  country codes (drawn from the `lsFlags` atlas), glyphs, or caller-owned texture IDs.
   `GridState.sort` and `scroll_top_on_sort` are serializable; egui persists column
   widths. Mutate sorting through `cycle_sort` to invalidate the order cache.
 * `ListEditor { text }.show(ui, id, hint, impl Fn(&str) -> bool) -> bool`:
@@ -88,6 +87,14 @@ together with the code.
   wraparound search, level separators. Wrapped rows currently render all lines.
 * `helpers::{split_button, number_edit, reset_checkbox, reset_combo, labeled_hint,
   ellipsis_label}`: right/middle-click reset to defaults; numeric ranges are enforced.
+
+## Icons
+
+`assets/icons` holds the image lists of the Delphi `TorControlPanel.icons.res` as PNG
+strips (MIT, abysshint & contributors, `assets/icons/LICENSE`). `icons::{button, main,
+menu, flag}` return `egui::Image`s from them; light visuals use the `*_DARK` strips and
+dark visuals the `*_LIGHT` ones, like `SetIconsColor`. Do not put symbol glyphs such as
+`⚙ ☰ ▾` in labels: egui 0.38 embeds no symbol font, so Windows shows them as boxes.
 
 ## Window / tray / persistence
 

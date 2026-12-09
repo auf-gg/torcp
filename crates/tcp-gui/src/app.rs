@@ -447,25 +447,42 @@ impl App {
     }
 
     fn header(&mut self, ui: &mut egui::Ui) {
+        use crate::icons::{self, button};
         let running = self.status.state == ConnectionState::Running;
         ui.horizontal(|ui| {
+            // btnChangeCircuit: a split button (bsSplitButton) with the mnChangeCircuit menu.
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 1.0;
-                let caption = format!("⇄ {}", tr("103", "Change circuit")).replace(['\r', '\n'], " ");
-                if ui.add_enabled(running, egui::Button::new(caption)).clicked() {
+                let caption = tr("103", "Change circuit").replace(['\r', '\n'], " ");
+                let change = egui::Button::image_and_text(icons::button(ui, button::CHANGE_CIRCUIT), caption)
+                    .wrap()
+                    .min_size(vec2(104.0, 44.0));
+                // A fixed width wraps the caption over two lines (WordWrap = True).
+                let layout = egui::Layout::left_to_right(egui::Align::Center);
+                let clicked = ui
+                    .allocate_ui_with_layout(vec2(104.0, 44.0), layout, |ui| ui.add_enabled(running, change).clicked())
+                    .inner;
+                if clicked {
                     self.commands.push(AppCommand::ChangeCircuit);
                 }
-                ui.menu_button("▾", |ui| self.circuit_menu(ui));
+                let arrow = egui::Button::image(icons::main(ui, icons::main::SORT_DESC)).min_size(vec2(14.0, 44.0));
+                egui::containers::menu::MenuButton::from_button(arrow).ui(ui, |ui| self.circuit_menu(ui));
             });
             ui.vertical(|ui| {
                 let ip = if running { self.status.exit_ip.clone() } else { tr("109", "Not received") };
                 let country = if running { self.status.country.clone() } else { tr("110", "Not defined") };
                 ellipsis_label(ui, format!("{}: {ip}", tr("113", "IP address")));
-                ellipsis_label(ui, format!("{}: {country}", tr("114", "Country")));
+                ui.horizontal(|ui| {
+                    ellipsis_label(ui, format!("{}: {country}", tr("114", "Country")));
+                    // imExitFlag
+                    if running && let Some(flag) = icons::flag(ui.ctx(), &self.status.country_code) {
+                        ui.add(flag);
+                    }
+                });
             });
             if !self.window.compact {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.menu_button("☰", |ui| {
+                    ui.menu_image_button(icons::menu(ui, icons::menu::SETTINGS), |ui| {
                         self.theme.menu(ui);
                         ui.separator();
                         let before = (self.window.stay_on_top, self.window.minimize_to_tray, self.window.minimize_on);
@@ -502,18 +519,16 @@ impl App {
                     .text(format!("{} {percent}%", tr("101", "Starting…"))),
             );
         }
-        ui.horizontal(|ui| {
-            let (id, caption) = match self.status.state {
-                ConnectionState::Stopped => ("100", "▶ Start"),
-                _ => ("102", "■ Stop"),
+        ui.horizontal_top(|ui| {
+            // btnSwitchTor: the image follows the state (ICON_BUTTONS 0/1/2).
+            let (id, caption, image) = match self.status.state {
+                ConnectionState::Stopped => ("100", "Start", button::START),
+                ConnectionState::Connecting(_) => ("102", "Stop", button::CONNECTING),
+                ConnectionState::Running => ("102", "Stop", button::STOP),
             };
-            if ui
-                .add_sized(
-                    [if self.window.compact { 92.0 } else { 125.0 }, 30.0],
-                    egui::Button::new(tr(id, caption)),
-                )
-                .clicked()
-            {
+            let switch = egui::Button::image_and_text(icons::button(ui, image), tr(id, caption))
+                .min_size(vec2(if self.window.compact { 92.0 } else { 119.0 }, 32.0));
+            if ui.add(switch).clicked() {
                 self.commands
                     .push(if self.status.state == ConnectionState::Stopped {
                         AppCommand::Start
@@ -521,27 +536,19 @@ impl App {
                         AppCommand::Stop
                     });
             }
-            let panel_width = ((ui.available_width() - 90.0) / 5.0).clamp(70.0, 130.0);
+            let panel_width = ((ui.available_width() - 60.0) / 5.0).clamp(70.0, 130.0);
             for panel in Panel::ALL {
-                let label = if self.window.compact {
-                    panel.glyph().to_owned()
+                let image = icons::button(ui, panel.icon());
+                let face = if self.window.compact {
+                    egui::Button::image(image).min_size(vec2(32.0, 32.0))
                 } else {
-                    format!("{} {}", panel.glyph(), panel.label())
+                    egui::Button::image_and_text(image, panel.label())
+                        .min_size(vec2(panel_width - 20.0, 32.0))
+                        .selected(self.views.panel == panel)
                 };
-                ui.horizontal(|ui| {
+                ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 1.0;
-                    let response = ui.add_sized(
-                        [
-                            if self.window.compact {
-                                30.0
-                            } else {
-                                panel_width - 24.0
-                            },
-                            30.0,
-                        ],
-                        egui::Button::new(label)
-                            .selected(!self.window.compact && self.views.panel == panel),
-                    );
+                    let response = ui.add(face);
                     if response.clicked() {
                         self.commands.push(AppCommand::ShowPanel(panel));
                     }
@@ -549,17 +556,18 @@ impl App {
                         .on_hover_text(panel.label())
                         .context_menu(|ui| self.panel_menu(ui, panel));
                     if !self.window.compact {
-                        ui.menu_button("▾", |ui| self.panel_menu(ui, panel));
+                        let arrow = egui::Button::image(icons::main(ui, icons::main::SORT_DESC)).min_size(vec2(14.0, 32.0));
+                        egui::containers::menu::MenuButton::from_button(arrow).ui(ui, |ui| self.panel_menu(ui, panel));
                     }
                 });
             }
-            if ui
-                .button(if self.window.compact { "↗" } else { "↙" })
-                .on_hover_text(tr("328", "Compact mode"))
-                .clicked()
-            {
-                self.window.compact = !self.window.compact;
-                self.resize(ui.ctx());
+            // sbDecreaseForm: the compact page has no such button, a panel button enlarges it.
+            if !self.window.compact {
+                let decrease = egui::Button::image(icons::button(ui, button::DECREASE_FORM)).min_size(vec2(32.0, 32.0));
+                if ui.add(decrease).on_hover_text(tr("328", "Compact mode")).clicked() {
+                    self.window.compact = true;
+                    self.resize(ui.ctx());
+                }
             }
         });
     }
