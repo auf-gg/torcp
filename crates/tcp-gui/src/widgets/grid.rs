@@ -79,6 +79,10 @@ impl GridCell {
 pub enum CellIcon {
     Country(String),
     Glyph(String),
+    /// A row of `lsMenus` images (router parameters).
+    Menus(Vec<usize>),
+    /// A row of `lsMain` images (node lists).
+    Mains(Vec<usize>),
     Image {
         texture: egui::TextureId,
         size: egui::Vec2,
@@ -522,6 +526,17 @@ fn paint_icon(ui: &mut Ui, icon: &CellIcon) {
         }
         CellIcon::Glyph(glyph) => {
             ui.label(glyph);
+        }
+        CellIcon::Menus(indices) | CellIcon::Mains(indices) => {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            for &index in indices {
+                let image = if matches!(icon, CellIcon::Menus(_)) {
+                    crate::icons::menu(ui, index)
+                } else {
+                    crate::icons::main(ui, index)
+                };
+                ui.add(image);
+            }
         }
         CellIcon::Country(code) => {
             // lsFlags; an unknown code shows as text.

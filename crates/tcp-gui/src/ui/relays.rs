@@ -38,7 +38,7 @@ pub(crate) fn relay_columns() -> Vec<GridColumn> {
         GridColumn::new(headers.get(index).unwrap_or(&"").to_string(), kind, width)
     })
     .collect();
-    cols.push(GridColumn::new(tr("546", "Lists"), Text, 70.0));
+    cols.push(GridColumn::new(tr("546", "Lists"), Params, 70.0));
     cols
 }
 
@@ -460,7 +460,14 @@ pub fn relays(
     let scanner = &mut settings.scanner;
     ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut state.show_countries, tr("526", "Country filter"));
-        ui.label(format!("{}: {}", tr("203", "Total"), state.relays.rows.len()));
+        // lbRoutersCount: every relay is counted once in the country totals.
+        let all: i128 = state.countries.rows.iter().filter_map(|r| r.cells.get(1)?.number).sum();
+        let shown = state.relays.rows.len();
+        ui.label(
+            tr("321", "Shown: %d of %d")
+                .replacen("%d", &shown.to_string(), 1)
+                .replacen("%d", &all.max(shown as i128).to_string(), 1),
+        );
         if ui.button(tr("284", "Refresh")).clicked() {
             commands.push(AppCommand::RefreshRelays);
         }

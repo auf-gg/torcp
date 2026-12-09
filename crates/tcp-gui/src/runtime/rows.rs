@@ -41,28 +41,6 @@ pub fn ping_cell(ping: Ping) -> GridCell {
     }
 }
 
-/// `GetRouterStrFlags`: short flag letters in a fixed order.
-pub fn flags_text(flags: RouterFlags) -> String {
-    let mut out = Vec::new();
-    for (flag, letter) in [
-        (RouterFlags::AUTHORITY, "A"),
-        (RouterFlags::BAD_EXIT, "B"),
-        (RouterFlags::EXIT, "E"),
-        (RouterFlags::FAST, "F"),
-        (RouterFlags::GUARD, "G"),
-        (RouterFlags::HSDIR, "H"),
-        (RouterFlags::STABLE, "S"),
-        (RouterFlags::V2DIR, "V"),
-        (RouterFlags::BRIDGE, "Br"),
-        (RouterFlags::MIDDLE_ONLY, "M"),
-    ] {
-        if flags.contains(flag) {
-            out.push(letter);
-        }
-    }
-    out.join(" ")
-}
-
 fn router_country(db: &RouterDb, geoip: &GeoIpDb, router: &RouterInfo) -> String {
     let ip: Option<IpAddr> = router.ipv4.map(IpAddr::V4).or(router.ipv6.map(IpAddr::V6));
     let id = ip
@@ -80,36 +58,81 @@ fn router_ping(db: &RouterDb, router: &RouterInfo) -> Ping {
         .unwrap_or_default()
 }
 
-/// Port column with the availability probe result (`ShowRoutersPortsHint` colours).
-fn port_cell(db: &RouterDb, r: &RouterInfo) -> GridCell {
-    use tcp_core::model::PortState;
-    let state = r.ipv4.map(|ip| db.port_state(IpAddr::V4(ip), r.ipv4_port)).unwrap_or_default();
-    let mark = match state {
-        PortState::Alive => " ✔",
-        PortState::Dead => " ✖",
-        _ => "",
+/// `ROUTER_PORT`: the IPv4 port, then the IPv6 one when it differs (`ShowRoutersPortsHint`).
+fn port_cell(r: &RouterInfo) -> GridCell {
+    let text = if r.ipv6.is_some() && r.ipv6_port != 0 && r.ipv6_port != r.ipv4_port {
+        format!("{},{}", r.ipv4_port, r.ipv6_port)
+    } else {
+        r.ipv4_port.to_string()
     };
-    GridCell::number(format!("{}{mark}", r.ipv4_port), r.ipv4_port)
+    GridCell::number(text, r.ipv4_port)
 }
 
-/// `ROUTER_ENTRY_NODES`…`ROUTER_EXCLUDE_NODES` markers.
-fn lists_text(db: &RouterDb, id: &str, r: &RouterInfo) -> String {
-    let mut out = String::new();
-    for (kind, mark) in [
-        (tcp_core::model::NodeType::Entry, "E"),
-        (tcp_core::model::NodeType::Middle, "M"),
-        (tcp_core::model::NodeType::Exit, "X"),
-        (tcp_core::model::NodeType::Exclude, "✖"),
+/// `ROUTER_FLAGS`: the `RouterInfo.Params` images of sgRoutersDrawCell, in its order, with
+/// the `ShowRoutersParamsHint` texts; `NONE_CHAR` without any.
+fn params_cell(r: &RouterInfo, show_hint: bool) -> GridCell {
+    use tcp_core::model::RouterParams as P;
+    let bridge = if r.flags.contains(RouterFlags::RELAY) {
+        (62, "645", "Bridge (consensus node)")
+    } else if r.flags.contains(RouterFlags::NO_BRIDGE_RELAY) {
+        (63, "655", "Bridge (inactive consensus node)")
+    } else {
+        (28, "384", "Bridge (node outside the consensus)")
+    };
+    let mut images = Vec::new();
+    let mut hints = Vec::new();
+    for (param, (image, id, text)) in [
+        (P::BRIDGE, bridge),
+        (P::AUTHORITY, (54, "385", "Directory authority")),
+        (P::ALIVE, (56, "386", "Alive (accepts connections)")),
+        (P::REACHABLE_IPV6, (34, "387", "Accepts IPv6 connections")),
+        (P::HS_DIR, (53, "388", "Hidden service directory")),
+        (P::UNSTABLE, (78, "695", "Unstable")),
+        (P::NOT_RECOMMENDED, (44, "390", "Not recommended version")),
+        (P::BAD_EXIT, (43, "391", "Bad exit")),
+        (P::MIDDLE_ONLY, (61, "640", "Middle only")),
+        (P::SUPPORT_CONFLUX, (74, "684", "Supports Conflux")),
     ] {
-        if db.router_in_nodes_list(id, r, kind, false) {
-            if !out.is_empty() {
-                out.push(' ');
-            }
-            out.push_str(mark);
+        if r.params.contains(param) {
+            images.push(image);
+            hints.push(tr(id, text));
         }
     }
-    out
+    if images.is_empty() {
+        return GridCell::number(tcp_core::consts::NONE_CHAR.to_string(), 0);
+    }
+    GridCell {
+        number: Some(r.params.bits().into()),
+        icon: Some(CellIcon::Menus(images)),
+        hint: if show_hint { hints.join("\n") } else { String::new() },
+        ..GridCell::default()
+    }
 }
+
+/// `ROUTER_ENTRY_NODES`…`ROUTER_EXCLUDE_NODES`: the node lists a router is in, as their
+/// lsMain images; sorted by the list mask.
+fn lists_cell(db: &RouterDb, id: &str, r: &RouterInfo) -> GridCell {
+    use crate::icons::main;
+    use tcp_core::model::NodeType;
+    let mut images = Vec::new();
+    let mut mask = 0u8;
+    for (bit, (kind, image)) in [
+        (NodeType::Entry, main::ENTRY),
+        (NodeType::Middle, main::MIDDLE),
+        (NodeType::Exit, main::EXIT),
+        (NodeType::Exclude, main::EXCLUDE),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if db.router_in_nodes_list(id, r, kind, false) {
+            images.push(image);
+            mask |= 1 << bit;
+        }
+    }
+    GridCell { number: Some(mask.into()), icon: (!images.is_empty()).then_some(CellIcon::Mains(images)), ..GridCell::default() }
+}
+
 
 /// Relays grid: nickname, IPv4, country, weight, port, version, ping, flags, lists.
 /// `miRoutersShowFlagsHint`: the flag names of a relay.
@@ -151,15 +174,12 @@ pub fn relay_rows(
                     GridCell { hint: id.clone(), ..text(r.name.clone()) },
                     text(r.ipv4.map(|ip| ip.to_string()).unwrap_or_default()),
                     country_cell(&country),
-                    size_cell(weight),
-                    port_cell(db, r),
-                    text(r.version.clone()),
+                    GridCell::number(crate::widgets::traffic::speed(weight), weight),
+                    port_cell(r),
+                    text(if r.version.is_empty() { tcp_core::consts::NONE_CHAR.to_string() } else { r.version.clone() }),
                     ping_cell(router_ping(db, r)),
-                    GridCell {
-                        hint: if show_flags_hint { flags_hint(r.flags) } else { String::new() },
-                        ..GridCell::number(flags_text(r.flags), r.flags.bits())
-                    },
-                    text(lists_text(db, id, r)),
+                    params_cell(r, show_flags_hint),
+                    lists_cell(db, id, r),
                 ],
             }
         })
