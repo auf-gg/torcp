@@ -1,0 +1,103 @@
+# Publishes the AUR packages of a release:
+#   torcp      (dist/aur/torcp)      builds the sources of the tag
+#   torcp-bin  (dist/aur/torcp-bin)  installs the files of the GitHub release
+#
+# build.yml creates the release with GITHUB_TOKEN, which starts no other workflow, so this one
+# also runs for the tag and waits for the files.
+#
+# Needs the secret AUR_SSH_PRIVATE_KEY: the private key whose public half is in the AUR
+# account (My Account → SSH Public Key). The first push creates the packages.
+
+name: AUR
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Published release, for example v0.1.0'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aur
+
+jobs:
+  publish:
+    name: ${{ matrix.package }}
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel  # makepkg writes .SRCINFO
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [torcp, torcp-bin]
+    env:
+      PACKAGE: ${{ matrix.package }}
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Install git and openssh
+        # A full upgrade: a partial one breaks when the repositories are ahead of the image.
+        run: |
+          pacman -Sy --noconfirm --needed archlinux-keyring
+          pacman -Su --noconfirm --needed git openssh
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+      - name: Set up the AUR key
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          if [ -z "$AUR_SSH_PRIVATE_KEY" ]; then
+            echo "::error::The secret AUR_SSH_PRIVATE_KEY is not set"
+            exit 1
+          fi
+          install -dm700 "$HOME/.ssh"
+          (umask 077; printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > "$HOME/.ssh/aur_key")
+          echo 'aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN' > "$HOME/.ssh/known_hosts"
+          echo "GIT_SSH_COMMAND=ssh -i $HOME/.ssh/aur_key -o IdentitiesOnly=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes" >> "$GITHUB_ENV"
+      - name: Publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=${TAG#v}
+          release=https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG
+          for attempt in {1..60}; do
+            curl -sfL -o SHA256SUMS "$release/SHA256SUMS" && break
+            [ "$attempt" = 60 ] && { echo "::error::No files in the release $TAG"; exit 1; }
+            echo "The release $TAG is not ready yet ($attempt/60)"
+            sleep 60
+          done
+
+          git config --global --add safe.directory '*'
+          git clone "ssh://aur@aur.archlinux.org/$PACKAGE.git" aur
+          cp "dist/aur/$PACKAGE/PKGBUILD" aur/
+          sed -i "s/^pkgver=.*/pkgver=$version/; s/^pkgrel=.*/pkgrel=1/" aur/PKGBUILD
+          if [ "$PACKAGE" = torcp ]; then
+            curl -sSfL -o source.tar.gz "https://github.com/$GITHUB_REPOSITORY/archive/refs/tags/$TAG.tar.gz"
+            sum=$(sha256sum source.tar.gz | cut -d' ' -f1)
+            sed -i "s/^sha256sums=.*/sha256sums=('$sum')/" aur/PKGBUILD
+          else
+            for arch in x86_64 aarch64; do
+              sum=$(awk -v file="torcp-$version-$arch-linux.tar.gz" '$2 == file { print $1 }' SHA256SUMS)
+              [ -n "$sum" ]
+              sed -i "s/^sha256sums_$arch=.*/sha256sums_$arch=('$sum')/" aur/PKGBUILD
+            done
+          fi
+
+          useradd -m builder  # makepkg does not run as root
+          chown -R builder aur
+          (cd aur && runuser -u builder -- makepkg --printsrcinfo > .SRCINFO)
+          cd aur
+          git add PKGBUILD .SRCINFO
+          if git diff --cached --quiet; then
+            echo "$PACKAGE $version is published already"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Update to $version"
+          git push origin HEAD:master
