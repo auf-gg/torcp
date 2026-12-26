@@ -56,7 +56,7 @@ jobs:
           rustup default stable
       - uses: Swatinem/rust-cache@v2
       - name: Test
-        run: cargo test --locked --target ${{ matrix.target }}
+        run: cargo test --locked --no-fail-fast --target ${{ matrix.target }}
       - name: Build
         run: cargo build --release --locked --target ${{ matrix.target }} --bin torcp
       - uses: actions/upload-artifact@v7

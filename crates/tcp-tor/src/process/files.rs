@@ -507,6 +507,9 @@ mod tests {
         assert!(!b.is_fresh());
         assert!(b.read_fresh().is_err());
         // tor replaces the file atomically (new inode), possibly with the same mtime tick.
+        // Windows compares no inode, so the clock (16 ms per tick) has to move on.
+        #[cfg(windows)]
+        tokio::time::sleep(Duration::from_millis(50)).await;
         let tmpf = d.join("control_auth_cookie.tmp");
         std::fs::write(&tmpf, [2u8; 32]).unwrap();
         std::fs::rename(&tmpf, &p).unwrap();

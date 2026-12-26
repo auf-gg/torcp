@@ -49,11 +49,7 @@ async fn null_handshake(reader: &mut BufReader<TcpStream>) -> TestResult {
 #[tokio::test]
 async fn safecookie_and_owning_connection() -> TestResult {
     let cookie = [0x42; 32];
-    let cookie_path = PathBuf::from(format!(
-        "/tmp/opencode/tcp-cookie-{}-{}",
-        std::process::id(),
-        rand::random::<u64>()
-    ));
+    let cookie_path = std::env::temp_dir().join(format!("tcp-cookie-{}", rand::random::<u64>()));
     tokio::fs::write(&cookie_path, cookie).await?;
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let config = ControlConfig::cookie(listener.local_addr()?, cookie_path.clone());
@@ -125,10 +121,7 @@ async fn safecookie_and_owning_connection() -> TestResult {
 #[tokio::test]
 async fn rejects_spoofed_serverhash_and_downgrades() -> TestResult {
     for methods in ["SAFECOOKIE", "COOKIE,NULL"] {
-        let cookie_path = PathBuf::from(format!(
-            "/tmp/opencode/tcp-cookie-{}",
-            rand::random::<u64>()
-        ));
+        let cookie_path = std::env::temp_dir().join(format!("tcp-cookie-{}", rand::random::<u64>()));
         tokio::fs::write(&cookie_path, [9; 32]).await?;
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let config = ControlConfig::cookie(listener.local_addr()?, cookie_path.clone());
@@ -322,10 +315,7 @@ fn logs_drop_oldest_and_discrete_overflow_requests_resync() -> TestResult {
 
 #[tokio::test]
 async fn stale_wrong_size_cookies_and_remote_addresses_rejected() -> TestResult {
-    let path = PathBuf::from(format!(
-        "/tmp/opencode/tcp-cookie-{}",
-        rand::random::<u64>()
-    ));
+    let path = std::env::temp_dir().join(format!("tcp-cookie-{}", rand::random::<u64>()));
     let mut config = ControlConfig::cookie("127.0.0.1:9051".parse()?, path.clone());
     tokio::fs::write(&path, [1; 31]).await?;
     assert!(matches!(

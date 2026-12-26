@@ -186,9 +186,10 @@ mod tests {
         .await;
         assert!(matches!(p, Ping::Ms(_)));
         drop(l);
+        // Windows repeats a refused connection for about two seconds before it reports it.
         let p = tcp_rtt(
             "127.0.0.1".parse().unwrap(),
-            Duration::from_secs(2),
+            Duration::from_secs(10),
             Some(port),
         )
         .await;

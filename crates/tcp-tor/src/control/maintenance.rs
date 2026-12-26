@@ -102,8 +102,7 @@ mod tests {
 
     #[tokio::test]
     async fn reset_is_stopped_only_and_atomic() -> Result<(), GuardResetError> {
-        let path =
-            std::path::PathBuf::from(format!("/tmp/opencode/tcp-state-{}", rand::random::<u64>()));
+        let path = std::env::temp_dir().join(format!("tcp-state-{}", rand::random::<u64>()));
         tokio::fs::write(&path, b"Guard in=default rsa_id=A\nOtherLine unchanged\n").await?;
         assert!(matches!(
             reset_guards(&path, GuardType::All, false).await,
