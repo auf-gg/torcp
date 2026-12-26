@@ -69,7 +69,7 @@ Mirrors `TorControlPanel.dpr`, adapted per OS:
 |---|---|
 | Job object kills tor with the panel | Windows: Job Object `KILL_ON_JOB_CLOSE` (windows-sys). Linux: `prctl(PR_SET_PDEATHSIG)` in `pre_exec`. Both: tor started with `__OwningControllerProcess <pid>`, killed on drop. |
 | Hidden console window, stdout pipe | `std::process`/`tokio::process` with piped stdout; Windows `CREATE_NO_WINDOW`. |
-| Tray icon + balloon hints | `tray-icon` crate. Linux: its AppIndicator backend needs a GTK main loop the caller runs — dedicated GTK thread owning the tray, events forwarded over a channel + repaint. Without a working tray the window is never hidden (minimize-to-tray disabled). |
+| Tray icon + balloon hints | Windows: `tray-icon` crate. Linux: `ksni` (StatusNotifierItem on its own thread, no GTK), events forwarded over a channel + repaint. Wayland cannot hide a window, so on Linux it is closed and opened again. Without a working tray the window is never hidden (minimize-to-tray disabled). |
 | VCL styles / themes | egui light/dark visuals + accent color presets. |
 | UPnP (COM NATUPnP) | `igd-next`. |
 | ICMP ping (Synapse pingsend) | Windows: `IcmpSendEcho`; Linux: unprivileged ICMP datagram socket. Optional TCP-connect RTT fallback is labelled as such, never stored as ICMP ping. |

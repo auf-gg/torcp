@@ -30,6 +30,9 @@ apart, 21 px high). On Windows the font is the system's Tahoma.
   when `ClientStatus::failed` is set (tor did not start, exited, or reports that it cannot
   connect).
 
+* "Start with the system" on the General tab (`shell::{autostart, set_autostart}`) changes at
+  once, like the theme; the system keeps the state, not `settings.toml`.
+
 ## Integration boundary
 
 Domain types, including `SpeedSample`, come from `tcp_core::model`. Presentation rows
@@ -127,17 +130,16 @@ dark visuals the `*_LIGHT` ones, like `SetIconsColor`. Do not put symbol glyphs 
 The shell exposes compact/expanded modes, panel split menus, theme/accent/zoom controls,
 stay-on-top, Delphi `MINIMIZE_ON_*` rules and independent compact/expanded positions.
 UI state is persisted with eframe storage, not the future core settings file. A settings
-adapter can consume `WindowState` later. Turning off the `tray` feature removes GTK:
+adapter can consume `WindowState` later.
 
-```sh
-cargo build -p tcp-gui --no-default-features
-```
+Linux speaks StatusNotifierItem through `ksni` (no GTK); its `async-io` feature must match
+accesskit, which shares zbus. Windows uses `tray-icon`, whose objects stay on the window
+thread. A left click toggles the window; the second click of a double click is ignored.
 
-Default Linux builds need GTK3 and appindicator development packages; GTK and its tray
-objects live on a dedicated thread. Windows tray objects stay on the window thread.
-Initialization failure keeps normal desktop minimize/close behavior. Some desktops
-without an appindicator host may initialize a tray but not display it; explicit Exit
-is always in the window menu. Windows behavior still needs a native Windows check.
+Wayland cannot hide a window. On Linux `app::run` therefore closes it and opens a new one
+later, while `App::run_hidden` keeps handling events; elsewhere `ViewportCommand::Visible`
+is used. Without a working tray the window is never hidden. wine lacks
+`Shell_NotifyIconGetRect`, so `tray-icon` drops every click there.
 
 ## Visual capture
 

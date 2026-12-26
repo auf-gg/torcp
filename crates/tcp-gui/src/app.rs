@@ -1,6 +1,12 @@
 //! Main.dfm shell, Decrease/Increase/UpdateFormSize, MINIMIZE_ON_* and event dispatch.
 
-use std::{collections::VecDeque, sync::mpsc, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    rc::Rc,
+    sync::{Arc, Mutex, PoisonError, mpsc},
+    time::{Duration, Instant},
+};
 
 use egui::{Context, ViewportCommand, WindowLevel, vec2};
 use serde::{Deserialize, Serialize};
@@ -29,6 +35,71 @@ const ARROW_WIDTH: i16 = 16;
 /// `UpdateFormSize`: client size of the full and the compact form.
 pub const FULL_SIZE: egui::Vec2 = vec2(800.0, 604.0);
 pub const COMPACT_SIZE: egui::Vec2 = vec2(335.0, 91.0);
+
+/// Wayland cannot hide a window: there the window is closed and opened again, while the
+/// program goes on in [`App::run_hidden`]. The Linux tray does not need the window thread.
+const REOPEN: bool = cfg!(target_os = "linux");
+
+/// Runs the program until it exits, with or without a window.
+pub fn run(
+    options: impl Fn() -> eframe::NativeOptions,
+    create: impl FnOnce(&eframe::CreationContext<'_>) -> App,
+) -> eframe::Result<()> {
+    /// The window of an [`App`] that outlives it.
+    struct Window(Rc<RefCell<Option<App>>>);
+
+    impl eframe::App for Window {
+        fn logic(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
+            if let Some(app) = self.0.borrow_mut().as_mut() {
+                app.logic(ctx, frame);
+            }
+        }
+        fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+            if let Some(app) = self.0.borrow_mut().as_mut() {
+                app.ui(ui, frame);
+            }
+        }
+        fn save(&mut self, storage: &mut dyn eframe::Storage) {
+            if let Some(app) = self.0.borrow_mut().as_mut() {
+                app.save(storage);
+            }
+        }
+    }
+
+    let slot = Rc::new(RefCell::new(None::<App>));
+    let mut create = Some(create);
+    loop {
+        let result = eframe::run_native(
+            &tr("105", "Tor Control Panel"),
+            options(),
+            Box::new(|cc| {
+                let mut slot_app = slot.borrow_mut();
+                if let Some(app) = slot_app.as_mut() {
+                    app.reopen(&cc.egui_ctx);
+                } else if let Some(create) = create.take() {
+                    let app = slot_app.insert(create(cc));
+                    // The tray may be ready already, and the settings are known now.
+                    app.drain_events(&cc.egui_ctx);
+                    if app.hiding {
+                        // The only way not to show the window at all.
+                        return Err("the program starts in the tray".into());
+                    }
+                }
+                Ok(Box::new(Window(slot.clone())))
+            }),
+        );
+        let mut app = slot.borrow_mut();
+        let Some(app) = app.as_mut() else { return result };
+        if app.exiting || !app.hiding {
+            app.shutdown();
+            return result;
+        }
+        if !app.run_hidden() {
+            app.shutdown();
+            return Ok(());
+        }
+    }
+}
 
 /// The free edge of `paLog`, `paCircuits` and `paRouters`.
 fn framed(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
@@ -121,8 +192,13 @@ pub struct App {
     /// "Yes" and the optional command for "No".
     confirm: Option<(String, AppCommand, Option<AppCommand>)>,
     visible: bool,
+    /// [`REOPEN`]: the window is closed, or about to close, because the program hides.
+    hiding: bool,
     exiting: bool,
-    startup: bool,
+    /// Start of the program, until the tray is ready.
+    startup: Option<Instant>,
+    /// The open window, for the waker of `sink`; `None` in [`App::run_hidden`].
+    shown: Arc<Mutex<Option<Context>>>,
     /// Own the runtime here when adapters start tasks; no GUI work belongs on it.
     _runtime: Option<tokio::runtime::Runtime>,
 }
@@ -144,22 +220,56 @@ impl App {
         } else {
             app.tray = Some(Tray::new(app.sink.clone()));
         }
-        app.drain_events(&cc.egui_ctx);
         app.resize(&cc.egui_ctx);
-        cc.egui_ctx
-            .send_viewport_cmd(ViewportCommand::WindowLevel(if app.window.stay_on_top {
-                WindowLevel::AlwaysOnTop
-            } else {
-                WindowLevel::Normal
-            }));
+        app.apply_stay_on_top(&cc.egui_ctx);
         app
+    }
+
+    /// The window was closed by [`App::set_visible`] and opens again.
+    fn reopen(&mut self, ctx: &Context) {
+        *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = Some(ctx.clone());
+        self.hiding = false;
+        self.shield = None;
+        crate::theme::install_style(ctx);
+        self.theme.apply(ctx);
+        self.resize(ctx);
+        self.apply_stay_on_top(ctx);
+    }
+
+    /// Works without a window until it has to open (`true`) or the program exits.
+    fn run_hidden(&mut self) -> bool {
+        *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        let ctx = Context::default();
+        loop {
+            if let Some(demo) = &mut self.demo {
+                demo.tick();
+            }
+            let more = self.drain_events(&ctx);
+            self.dispatch(&ctx);
+            if self.visible || self.exiting {
+                return !self.exiting;
+            }
+            if self.demo.is_some() {
+                std::thread::park_timeout(Duration::from_millis(100));
+            } else if !more {
+                std::thread::park();
+            }
+        }
     }
 
     /// Also usable by offscreen egui harnesses. Does not create windows or GTK objects.
     pub fn with_context(ctx: &Context, demo: bool) -> Self {
         crate::theme::install_style(ctx);
-        let repaint = ctx.clone();
-        let (sink, events) = event_channel(std::sync::Arc::new(move || repaint.request_repaint()));
+        let shown = Arc::new(Mutex::new(Some(ctx.clone())));
+        let (window, thread) = (shown.clone(), std::thread::current());
+        let (sink, events) = event_channel(Arc::new(move || {
+            // The lock ends here: a repaint request takes the lock of the context.
+            let ctx = window.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            match ctx {
+                Some(ctx) => ctx.request_repaint(),
+                None => thread.unpark(),
+            }
+        }));
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build();
@@ -189,8 +299,10 @@ impl App {
             about: false,
             shield: None,
             visible: true,
+            hiding: false,
             exiting: false,
-            startup: true,
+            startup: Some(Instant::now()),
+            shown,
             _runtime: runtime,
         }
     }
@@ -261,6 +373,16 @@ impl App {
         self.commands.push(AppCommand::RelaysFilter(self.views.relays.filter.clone()));
     }
 
+    /// Stops tor gracefully and persists settings before the runtime is dropped.
+    fn shutdown(&mut self) {
+        if let Some(sink) = &self.command_sink {
+            sink.shutdown(Duration::from_secs(8));
+        }
+        if let Some(runtime) = self._runtime.take() {
+            runtime.shutdown_timeout(Duration::from_secs(2));
+        }
+    }
+
     pub fn event_sink(&self) -> EventSink {
         self.sink.clone()
     }
@@ -270,7 +392,8 @@ impl App {
         self._runtime.as_ref().map(|r| r.handle().clone())
     }
 
-    pub fn drain_events(&mut self, ctx: &Context) {
+    /// Returns `true` when events may be left.
+    pub fn drain_events(&mut self, ctx: &Context) -> bool {
         // Bound work per frame so a busy runtime cannot starve input and painting.
         let mut drained = 0;
         for _ in 0..8192 {
@@ -318,11 +441,12 @@ impl App {
                         if let Some(tray) = &self.tray {
                             tray.update(&self.status);
                         }
-                        if self.startup && self.window.minimize_on.on_startup() {
+                        // The tray host may start after the program when the user logs in.
+                        let starting = self.startup.take().is_some_and(|start| start.elapsed().as_secs() < 30);
+                        if starting && self.window.minimize_on.on_startup() {
                             self.set_visible(ctx, false);
                         }
                     }
-                    self.startup = false;
                 }
                 AppEvent::Command(command) => self.commands.push(command),
                 AppEvent::Scan(text) => self.views.relays.scan = text,
@@ -355,15 +479,20 @@ impl App {
                 AppEvent::Error(error) => self.notice = Some(error),
             }
         }
-        if drained == 8192 {
+        let more = drained == 8192;
+        if more {
             ctx.request_repaint();
         }
+        more
     }
 
     fn dispatch(&mut self, ctx: &Context) {
         for command in std::mem::take(&mut self.commands) {
             match command {
-                AppCommand::ToggleVisible => self.set_visible(ctx, !self.visible),
+                AppCommand::ToggleVisible => {
+                    let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+                    self.set_visible(ctx, !self.visible || minimized);
+                }
                 AppCommand::ShowPanel(panel) => {
                     self.views.panel = panel;
                     if self.window.compact {
@@ -405,7 +534,12 @@ impl App {
             return;
         }
         self.visible = visible;
-        ctx.send_viewport_cmd(ViewportCommand::Visible(visible));
+        if !REOPEN {
+            ctx.send_viewport_cmd(ViewportCommand::Visible(visible));
+        } else if !visible {
+            self.hiding = true;
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
         if visible {
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(ViewportCommand::Focus);
@@ -1179,9 +1313,14 @@ impl eframe::App for App {
             self.window.positions[usize::from(!self.window.compact)] =
                 Some([rect.left(), rect.top()]);
         }
-        if !self.exiting && close && self.tray_ready && self.window.minimize_on.on_close() {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.set_visible(ctx, false);
+        if !self.exiting && !self.hiding && close && self.tray_ready && self.window.minimize_on.on_close() {
+            if REOPEN {
+                self.hiding = true;
+                self.visible = false;
+            } else {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                self.set_visible(ctx, false);
+            }
         }
         if minimized && self.window.minimize_to_tray && self.tray_ready && self.visible {
             self.set_visible(ctx, false);
@@ -1195,16 +1334,6 @@ impl eframe::App for App {
             crate::shell::set_window_icon(ui.ctx(), frame, shield);
         }
         self.show(ui);
-    }
-
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        // Stop tor gracefully and persist settings before the runtime is dropped.
-        if let Some(sink) = &self.command_sink {
-            sink.shutdown(Duration::from_secs(8));
-        }
-        if let Some(runtime) = self._runtime.take() {
-            runtime.shutdown_timeout(Duration::from_secs(2));
-        }
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -1237,6 +1366,33 @@ mod tests {
         let mut app = App::with_context(&ctx, false);
         app.set_visible(&ctx, false);
         assert!(app.visible);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn hidden_program_waits_for_the_tray() {
+        let ctx = Context::default();
+        let mut app = App::with_context(&ctx, false);
+        app.sink.send(AppEvent::TrayReady(true));
+        app.sink.send(AppEvent::Command(AppCommand::ToggleVisible));
+        app.drain_events(&ctx);
+        app.dispatch(&ctx);
+        assert!(app.hiding && !app.visible);
+
+        let send_later = |sink: EventSink, command| {
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(50));
+                sink.send(AppEvent::Command(command))
+            });
+        };
+        send_later(app.sink.clone(), AppCommand::ToggleVisible);
+        assert!(app.run_hidden());
+        app.reopen(&ctx);
+        assert!(app.visible && !app.hiding);
+
+        app.set_visible(&ctx, false);
+        send_later(app.sink.clone(), AppCommand::Exit);
+        assert!(!app.run_hidden());
     }
 
     #[test]

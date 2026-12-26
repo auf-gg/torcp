@@ -16,10 +16,10 @@ cargo build --release
 ./target/release/tor-control-panel --demo          # synthetic data, never starts tor
 ```
 
-Linux build dependencies for the tray icon: GTK 3 and libappindicator/ayatana
-development packages (`cargo build --no-default-features` builds without the tray).
-On Linux the tray is used only when a StatusNotifier host is running; otherwise the
-window is never hidden. `TCP_NO_TRAY=1` disables the tray at run time.
+A left click on the tray icon hides or shows the window. On Linux the tray is used only
+while a StatusNotifier host is running; otherwise the window is never hidden.
+`TCP_NO_TRAY=1` disables the tray at run time, `cargo build --no-default-features` builds
+without it.
 
 ### Windows build from Linux
 
@@ -47,6 +47,9 @@ transports) and the country database into `target/win/dist/TorControlPanel-win64
   (`~/.config/torcontrolpanel/<profile>/`, `%APPDATA%\TorControlPanel\<profile>\`).
   It holds `settings.toml`, `torrc`, `network-cache.toml`, the tor `DataDirectory`
   (`tor/`), hidden services and `logs/`. One running instance per profile.
+* "Start with the system" (Options → General) writes
+  `~/.config/autostart/tor-control-panel-<profile>.desktop` or a value of the `Run` registry
+  key of the current user. The program must stay where it was when the box was ticked.
 * tor is looked up in `<program dir>/Tor/`, `<program dir>/`, then `PATH`. A Tor Expert
   Bundle unpacked there works as is (its bundled libraries and `pluggable_transports/`
   are picked up automatically on Linux).

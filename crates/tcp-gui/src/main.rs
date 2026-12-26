@@ -49,7 +49,7 @@ fn main() -> eframe::Result<()> {
         profile = Some((paths, settings, lock));
     }
 
-    let options = eframe::NativeOptions {
+    let options = || eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_app_id("tor-control-panel")
             .with_inner_size(tcp_gui::app::FULL_SIZE)
@@ -58,21 +58,17 @@ fn main() -> eframe::Result<()> {
             .with_icon(egui::IconData::default()),
         ..Default::default()
     };
-    eframe::run_native(
-        &tcp_gui::i18n_shim::tr("105", "Tor Control Panel"),
-        options,
-        Box::new(move |cc| {
-            let mut app = tcp_gui::App::new(cc, demo);
-            if let Some((paths, settings, lock)) = profile {
-                app.set_profile(&paths, &settings);
-                if let Some(handle) = app.runtime_handle() {
-                    let runtime = tcp_gui::runtime::start(&handle, app.event_sink(), paths, settings);
-                    app.attach_runtime(Box::new(runtime));
-                }
-                // The profile lock lives as long as the application.
-                std::mem::forget(lock);
+    tcp_gui::app::run(options, move |cc| {
+        let mut app = tcp_gui::App::new(cc, demo);
+        if let Some((paths, settings, lock)) = profile {
+            app.set_profile(&paths, &settings);
+            if let Some(handle) = app.runtime_handle() {
+                let runtime = tcp_gui::runtime::start(&handle, app.event_sink(), paths, settings);
+                app.attach_runtime(Box::new(runtime));
             }
-            Ok(Box::new(app))
-        }),
-    )
+            // The profile lock lives as long as the application.
+            std::mem::forget(lock);
+        }
+        app
+    })
 }

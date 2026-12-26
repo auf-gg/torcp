@@ -1,8 +1,21 @@
-//! Main.mnTray/miSwitchTor/miChangeCircuit: GTK stays exclusively on its own Linux thread.
+//! Main.mnTray/miSwitchTor/miChangeCircuit and the left click on the icon, which hides or shows
+//! the window. Linux speaks StatusNotifierItem itself: libappindicator opens the menu on a left
+//! click and cannot report it.
 
 use crate::{
     icons::Shield,
     view_model::{ClientStatus, ConnectionState, EventSink},
+};
+#[cfg(feature = "tray")]
+use crate::{
+    i18n_shim::tr,
+    ui::Panel,
+    view_model::{AppCommand, AppEvent},
+};
+#[cfg(feature = "tray")]
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
 };
 
 /// What the tray shows. The progress of the connection does not matter.
@@ -37,20 +50,135 @@ impl Tray {
     pub fn update(&self, _status: &ClientStatus) {}
 }
 
+/// A second click this soon belongs to a double click and does not toggle the window again.
 #[cfg(feature = "tray")]
+#[derive(Default)]
+struct Clicks(Option<std::time::Instant>);
+
+#[cfg(feature = "tray")]
+impl Clicks {
+    fn click(&mut self, sink: &EventSink) {
+        if self.0.is_none_or(|last| last.elapsed().as_millis() > 400) {
+            self.0 = Some(std::time::Instant::now());
+            let _ = sink.send(AppEvent::Command(AppCommand::ToggleVisible));
+        }
+    }
+}
+
+#[cfg(all(feature = "tray", target_os = "linux"))]
 mod enabled {
     use super::*;
-    use crate::{
-        i18n_shim::tr,
-        ui::Panel,
-        view_model::{AppCommand, AppEvent},
+    use ksni::{
+        MenuItem,
+        blocking::{Handle, TrayMethods},
+        menu::StandardItem,
     };
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    };
+
+    struct Item {
+        sink: EventSink,
+        state: TrayState,
+        clicks: Clicks,
+        /// A tray host shows the icon.
+        online: Arc<AtomicBool>,
+    }
+
+    fn entry(label: String, enabled: bool, command: impl Fn() -> AppCommand + Send + 'static) -> MenuItem<Item> {
+        let activate = Box::new(move |item: &mut Item| {
+            let _ = item.sink.send(AppEvent::Command(command()));
+        });
+        // An underscore marks the access key.
+        StandardItem { label: label.replace("\r\n", " ").replace('_', "__"), enabled, activate, ..Default::default() }.into()
+    }
+
+    impl ksni::Tray for Item {
+        fn id(&self) -> String {
+            "tor-control-panel".into()
+        }
+
+        fn title(&self) -> String {
+            tr("105", "Tor Control Panel")
+        }
+
+        fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+            let mut data = self.state.icon.image(32).into_raw();
+            for pixel in data.as_chunks_mut::<4>().0 {
+                // RGBA to ARGB.
+                pixel.rotate_right(1);
+            }
+            vec![ksni::Icon { width: 32, height: 32, data }]
+        }
+
+        fn tool_tip(&self) -> ksni::ToolTip {
+            ksni::ToolTip { title: self.title(), ..Default::default() }
+        }
+
+        fn activate(&mut self, _x: i32, _y: i32) {
+            self.clicks.click(&self.sink);
+        }
+
+        fn menu(&self) -> Vec<MenuItem<Self>> {
+            let TrayState { stopped, running, .. } = self.state;
+            let switch = if stopped { tr("100", "Start") } else { tr("102", "Stop") };
+            let mut menu = vec![
+                entry(tr("gui.show.hide", "Show / hide"), true, || AppCommand::ToggleVisible),
+                entry(switch, true, move || if stopped { AppCommand::Start } else { AppCommand::Stop }),
+                entry(tr("103", "Change circuit"), running, || AppCommand::ChangeCircuit),
+                MenuItem::Separator,
+            ];
+            menu.extend(Panel::ALL.map(|panel| entry(panel.label(), true, move || AppCommand::ShowPanel(panel))));
+            menu.extend([MenuItem::Separator, entry(tr("319", "Exit"), true, || AppCommand::Exit)]);
+            menu
+        }
+
+        fn watcher_online(&self) {
+            self.online.store(true, Ordering::Relaxed);
+            let _ = self.sink.send(AppEvent::TrayReady(true));
+        }
+
+        fn watcher_offline(&self, _reason: ksni::OfflineReason) -> bool {
+            self.online.store(false, Ordering::Relaxed);
+            let _ = self.sink.send(AppEvent::TrayReady(false));
+            // The host may start later than the program, or restart.
+            true
+        }
+    }
+
+    pub struct Tray(Option<Handle<Item>>);
+
+    impl Tray {
+        pub fn new(sink: EventSink) -> Self {
+            let online = Arc::new(AtomicBool::new(true));
+            let state = TrayState { icon: Shield::Stopped, stopped: true, running: false };
+            let item = Item { sink: sink.clone(), state, clicks: Clicks::default(), online: online.clone() };
+            match item.assume_sni_available(true).spawn() {
+                Ok(handle) => {
+                    if online.load(Ordering::Relaxed) {
+                        let _ = sink.send(AppEvent::TrayReady(true));
+                    }
+                    Self(Some(handle))
+                }
+                Err(error) => {
+                    tracing::warn!("Tray unavailable: {error}");
+                    let _ = sink.send(AppEvent::TrayReady(false));
+                    Self(None)
+                }
+            }
+        }
+
+        pub fn update(&self, status: &ClientStatus) {
+            if let Some(handle) = &self.0 {
+                let state = TrayState::of(status);
+                handle.update(|item| item.state = state);
+            }
+        }
+    }
+}
+
+#[cfg(all(feature = "tray", not(target_os = "linux")))]
+mod enabled {
+    use super::*;
     use tray_icon::{
-        Icon, TrayIcon, TrayIconBuilder,
+        Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
         menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
     };
 
@@ -67,7 +195,7 @@ mod enabled {
             let menu = Menu::new();
             let show = MenuItem::new(tr("gui.show.hide", "Show / hide"), true, None);
             let toggle = MenuItem::new(tr("100", "Start"), true, None);
-            let change = MenuItem::new(tr("103", "Change circuit"), false, None);
+            let change = MenuItem::new(tr("103", "Change circuit").replace("\r\n", " "), false, None);
             let exit = MenuItem::new(tr("319", "Exit"), true, None);
             menu.append_items(&[&show, &toggle, &change, &PredefinedMenuItem::separator()])?;
             let mut panel_ids = Vec::new();
@@ -85,6 +213,13 @@ mod enabled {
             );
             let running = Arc::new(AtomicBool::new(false));
             let active = running.clone();
+            let clicks = std::sync::Mutex::new(Clicks::default());
+            let click_sink = sink.clone();
+            TrayIconEvent::set_event_handler(Some(move |event| {
+                if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                    clicks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).click(&click_sink);
+                }
+            }));
             MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
                 let command = if event.id == show_id {
                     Some(AppCommand::ToggleVisible)
@@ -112,6 +247,7 @@ mod enabled {
                 .with_tooltip(tr("105", "Tor Control Panel"))
                 .with_icon(Icon::from_rgba(Shield::Stopped.image(32).into_raw(), 32, 32)?)
                 .with_menu(Box::new(menu))
+                .with_menu_on_left_click(false)
                 .build()?;
             Ok(Self {
                 icon,
@@ -143,88 +279,10 @@ mod enabled {
         }
     }
 
-    /// `org.kde.StatusNotifierWatcher` has an owner on the session bus (a tray host runs).
-    #[cfg(target_os = "linux")]
-    fn status_notifier_available() -> bool {
-        use gtk::gio;
-        use gtk::glib::{self, variant::ToVariant};
-        let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>) else {
-            return false;
-        };
-        bus.call_sync(
-            Some("org.freedesktop.DBus"),
-            "/org/freedesktop/DBus",
-            "org.freedesktop.DBus",
-            "NameHasOwner",
-            Some(&("org.kde.StatusNotifierWatcher",).to_variant()),
-            Some(glib::VariantTy::new("(b)").expect("valid type string")),
-            gio::DBusCallFlags::NONE,
-            1000,
-            None::<&gio::Cancellable>,
-        )
-        .ok()
-        .and_then(|reply| reply.get::<(bool,)>())
-        .is_some_and(|(owned,)| owned)
-    }
-
-    #[cfg(target_os = "linux")]
-    pub struct Tray {
-        sender: std::sync::mpsc::Sender<TrayState>,
-    }
-
-    #[cfg(target_os = "linux")]
-    impl Tray {
-        pub fn new(sink: EventSink) -> Self {
-            let (sender, receiver) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                if let Err(error) = gtk::init() {
-                    let _ = sink.send(AppEvent::Error(format!("Tray unavailable: {error}")));
-                    let _ = sink.send(AppEvent::TrayReady(false));
-                    return;
-                }
-                // Without a StatusNotifier host the icon is invisible: never hide the
-                // window into a tray the user cannot see.
-                if !status_notifier_available() {
-                    let _ = sink.send(AppEvent::TrayReady(false));
-                    return;
-                }
-                let mut tray = match NativeTray::new(sink.clone()) {
-                    Ok(tray) => tray,
-                    Err(error) => {
-                        let _ = sink.send(AppEvent::Error(format!("Tray unavailable: {error}")));
-                        let _ = sink.send(AppEvent::TrayReady(false));
-                        return;
-                    }
-                };
-                let _ = sink.send(AppEvent::TrayReady(true));
-                gtk::glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
-                    loop {
-                        match receiver.try_recv() {
-                            Ok(state) => tray.update(state),
-                            Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                                gtk::main_quit();
-                                return gtk::glib::ControlFlow::Break;
-                            }
-                        }
-                    }
-                    gtk::glib::ControlFlow::Continue
-                });
-                gtk::main();
-            });
-            Self { sender }
-        }
-        pub fn update(&self, status: &ClientStatus) {
-            let _ = self.sender.send(TrayState::of(status));
-        }
-    }
-
-    #[cfg(not(target_os = "linux"))]
     pub struct Tray {
         native: std::cell::RefCell<Option<NativeTray>>,
     }
 
-    #[cfg(not(target_os = "linux"))]
     impl Tray {
         pub fn new(sink: EventSink) -> Self {
             let native = match NativeTray::new(sink.clone()) {

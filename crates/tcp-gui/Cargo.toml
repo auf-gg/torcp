@@ -23,14 +23,13 @@ serde.workspace = true
 eframe = { workspace = true, features = ["persistence", "glow"] }
 egui.workspace = true
 egui_extras.workspace = true
-tray-icon = { workspace = true, optional = true }
 sys-locale = "0.3"
 # Decodes the Delphi image lists in assets/icons (PNG strips).
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_UI_WindowsAndMessaging"] }
 
 # The icon of the executable.
 [build-dependencies]
@@ -38,7 +37,11 @@ winresource = "0.1"
 
 [features]
 default = ["tray"]
-tray = ["dep:tray-icon", "dep:gtk"]
+tray = ["dep:tray-icon", "dep:ksni"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gtk = { version = "0.19", optional = true }
+# `async-io` like accesskit: both share zbus, whose `tokio` feature would break the other.
+ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"], optional = true }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+tray-icon = { workspace = true, optional = true }
