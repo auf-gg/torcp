@@ -53,7 +53,12 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_app_id("tor-control-panel")
             .with_inner_size(tcp_gui::app::FULL_SIZE)
+            // Main.dfm: bsSingle without biMaximize. Tiling compositors float a window only
+            // when its least and greatest sizes are equal.
             .with_min_inner_size(tcp_gui::app::FULL_SIZE)
+            .with_max_inner_size(tcp_gui::app::FULL_SIZE)
+            .with_resizable(false)
+            .with_maximize_button(false)
             // Empty: no egui icon. `App` sets the shield of the current state.
             .with_icon(egui::IconData::default()),
         ..Default::default()

@@ -548,7 +548,12 @@ impl App {
 
     fn resize(&self, ctx: &Context) {
         let size = if self.window.compact { COMPACT_SIZE } else { FULL_SIZE };
-        ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(size));
+        let (min, max) = (ViewportCommand::MinInnerSize(size), ViewportCommand::MaxInnerSize(size));
+        // The least size must never exceed the greatest one, not even between the two.
+        let limits = if self.window.compact { [min, max] } else { [max, min] };
+        for command in limits {
+            ctx.send_viewport_cmd(command);
+        }
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
         if let Some([x, y]) = self.window.positions[usize::from(!self.window.compact)] {
             ctx.send_viewport_cmd(ViewportCommand::OuterPosition(egui::pos2(x, y)));
