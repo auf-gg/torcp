@@ -132,7 +132,8 @@ Cloneable handle methods: `set_list`, `list`, `set_tor_socks`,
 `async start_server(host,port) -> Result<SocketAddr,ExitProxyError>`,
 `async stop_server`, `server_active`, `server_addr`, `connections`, `watch_connections`,
 `check(&ExitProxyInfo,test_host,test_port)`, `check_result(key)`, `take_overflow`,
-`async shutdown`. Last-handle drop cancels connections/checks/listener.
+`async shutdown`. A successful check also asks `https://<test_host>/api/ip` for the exit
+address (`ExitProxyCheckResult::ip`). Last-handle drop cancels connections/checks/listener.
 
 `ExitProxyEvent`: `CheckChanged { key, result }`, `Resync`. Check `take_overflow` every wake,
 including when the final event could have been dropped; re-read `check_result` for each entry.

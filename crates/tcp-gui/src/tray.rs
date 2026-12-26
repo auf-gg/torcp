@@ -1,26 +1,28 @@
 //! Main.mnTray/miSwitchTor/miChangeCircuit: GTK stays exclusively on its own Linux thread.
 
-use crate::view_model::{ConnectionState, EventSink};
+use crate::{
+    icons::Shield,
+    view_model::{ClientStatus, ConnectionState, EventSink},
+};
 
-pub fn icon_rgba(state: ConnectionState) -> Vec<u8> {
-    let color = match state {
-        ConnectionState::Stopped => [110, 115, 125],
-        ConnectionState::Connecting(_) => [220, 155, 40],
-        ConnectionState::Running => [80, 165, 95],
-    };
-    let mut rgba = vec![0; 32 * 32 * 4];
-    for y in 0..32_i32 {
-        for x in 0..32_i32 {
-            let distance = (x - 16).pow(2) + (y - 17).pow(2);
-            if distance < 180 || ((14..=18).contains(&x) && (2..=7).contains(&y)) {
-                let i = (y * 32 + x) as usize * 4;
-                let stripe = (x - 16).abs() % 5 == 0 && distance < 150;
-                rgba[i..i + 3].copy_from_slice(if stripe { &[245, 245, 245] } else { &color });
-                rgba[i + 3] = 255;
-            }
+/// What the tray shows. The progress of the connection does not matter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(feature = "tray"), allow(dead_code))]
+struct TrayState {
+    icon: Shield,
+    stopped: bool,
+    running: bool,
+}
+
+#[cfg_attr(not(feature = "tray"), allow(dead_code))]
+impl TrayState {
+    fn of(status: &ClientStatus) -> Self {
+        Self {
+            icon: Shield::of(status),
+            stopped: status.state == ConnectionState::Stopped,
+            running: status.state == ConnectionState::Running,
         }
     }
-    rgba
 }
 
 #[cfg(not(feature = "tray"))]
@@ -32,7 +34,7 @@ impl Tray {
         let _ = sink.send(crate::view_model::AppEvent::TrayReady(false));
         Self
     }
-    pub fn update(&self, _state: ConnectionState) {}
+    pub fn update(&self, _status: &ClientStatus) {}
 }
 
 #[cfg(feature = "tray")]
@@ -57,7 +59,7 @@ mod enabled {
         toggle: MenuItem,
         change: MenuItem,
         running: Arc<AtomicBool>,
-        last: ConnectionState,
+        last: TrayState,
     }
 
     impl NativeTray {
@@ -108,11 +110,7 @@ mod enabled {
             })));
             let icon = TrayIconBuilder::new()
                 .with_tooltip(tr("105", "Tor Control Panel"))
-                .with_icon(Icon::from_rgba(
-                    icon_rgba(ConnectionState::Stopped),
-                    32,
-                    32,
-                )?)
+                .with_icon(Icon::from_rgba(Shield::Stopped.image(32).into_raw(), 32, 32)?)
                 .with_menu(Box::new(menu))
                 .build()?;
             Ok(Self {
@@ -120,24 +118,24 @@ mod enabled {
                 toggle,
                 change,
                 running,
-                last: ConnectionState::Stopped,
+                last: TrayState { icon: Shield::Stopped, stopped: true, running: false },
             })
         }
 
-        fn update(&mut self, state: ConnectionState) {
+        fn update(&mut self, state: TrayState) {
             if self.last == state {
                 return;
             }
             self.last = state;
             self.running
-                .store(state != ConnectionState::Stopped, Ordering::Relaxed);
-            self.toggle.set_text(if state == ConnectionState::Stopped {
+                .store(!state.stopped, Ordering::Relaxed);
+            self.toggle.set_text(if state.stopped {
                 tr("100", "Start")
             } else {
                 tr("102", "Stop")
             });
-            self.change.set_enabled(state == ConnectionState::Running);
-            if let Ok(icon) = Icon::from_rgba(icon_rgba(state), 32, 32)
+            self.change.set_enabled(state.running);
+            if let Ok(icon) = Icon::from_rgba(state.icon.image(32).into_raw(), 32, 32)
                 && let Err(error) = self.icon.set_icon(Some(icon))
             {
                 tracing::warn!("Cannot update tray icon: {error}");
@@ -171,7 +169,7 @@ mod enabled {
 
     #[cfg(target_os = "linux")]
     pub struct Tray {
-        sender: std::sync::mpsc::Sender<ConnectionState>,
+        sender: std::sync::mpsc::Sender<TrayState>,
     }
 
     #[cfg(target_os = "linux")]
@@ -216,8 +214,8 @@ mod enabled {
             });
             Self { sender }
         }
-        pub fn update(&self, state: ConnectionState) {
-            let _ = self.sender.send(state);
+        pub fn update(&self, status: &ClientStatus) {
+            let _ = self.sender.send(TrayState::of(status));
         }
     }
 
@@ -241,9 +239,9 @@ mod enabled {
                 native: std::cell::RefCell::new(native),
             }
         }
-        pub fn update(&self, state: ConnectionState) {
+        pub fn update(&self, status: &ClientStatus) {
             if let Some(native) = self.native.borrow_mut().as_mut() {
-                native.update(state);
+                native.update(TrayState::of(status));
             }
         }
     }

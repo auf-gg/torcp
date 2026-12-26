@@ -22,6 +22,7 @@
 //! on shutdown is replaced by dropping the task futures (which closes their sockets).
 //! The GUI gets [`ExitProxyEvent`]s over an `mpsc` channel followed by a waker call.
 
+mod exit_ip;
 mod form;
 mod relay;
 mod runtime;
@@ -157,6 +158,8 @@ pub struct ExitProxyCheckResult {
     pub error: ExitProxyFailure,
     /// SOCKS5 reply code that accompanied the failure (0 = none).
     pub code: u8,
+    /// Address the check host saw; not in Delphi. `None` when it did not answer.
+    pub ip: Option<std::net::IpAddr>,
 }
 
 // ---------------------------------------------------------------------------------------

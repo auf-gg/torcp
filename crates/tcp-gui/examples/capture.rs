@@ -19,6 +19,7 @@ const SHOTS: &[(&str, Panel, usize)] = &[
     ("log", Panel::Log, 0),
     ("circuits", Panel::Circuits, 0),
     ("relays", Panel::Relays, 0),
+    ("proxies", Panel::Proxies, 0),
     ("options-general", Panel::Options, 0),
     ("options-network", Panel::Options, 1),
     ("options-filter", Panel::Options, 2),
@@ -30,6 +31,32 @@ const SHOTS: &[(&str, Panel, usize)] = &[
     ("connecting", Panel::Status, 0),
     ("compact", Panel::Status, 0),
 ];
+
+fn demo_proxies(app: &mut App) {
+    use tcp_core::settings::ExitProxySettings;
+    use tcp_gui::view_model::ProxyCheck;
+    let proxy = |host: &str, user: &str, active| ExitProxySettings {
+        host: host.into(),
+        user: user.into(),
+        password: user.into(),
+        active,
+        ..ExitProxySettings::default()
+    };
+    app.views.options.applied.network.use_exit_chain = true;
+    app.views.options.applied.exit_proxies = vec![
+        proxy("192.0.2.17", "alice", true),
+        proxy("proxy.example.net", "", false),
+        proxy("203.0.113.90", "bob", false),
+        proxy("2001:db8::17", "", false),
+    ];
+    let mut check = |key: &str, text: &str, ip: Option<&str>| {
+        let ip = ip.and_then(|ip| ip.parse().ok());
+        app.views.proxies.checks.insert(key.into(), ProxyCheck { text: text.into(), failed: ip.is_none(), ip });
+    };
+    check("192.0.2.17:1080:alice", "184 ms", Some("192.0.2.18"));
+    check("proxy.example.net:1080:", "312 ms", Some("198.51.100.7"));
+    check("203.0.113.90:1080:bob", "Invalid login or password", None);
+}
 
 impl eframe::App for Capture {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -50,6 +77,9 @@ impl eframe::App for Capture {
         self.app.views.options.tab = tab;
         if name == "relays" {
             self.app.views.relays.show_countries = true;
+        }
+        if name == "proxies" {
+            demo_proxies(&mut self.app);
         }
         if name == "options-lists" {
             self.app.views.options.draft.routers.exclude_nodes =

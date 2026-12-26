@@ -22,6 +22,42 @@ pub mod button {
     pub const CIRCUITS: usize = 8;
     pub const DECREASE_FORM: usize = 9;
     pub const STAY_ON_TOP: usize = 10;
+    /// Not in `lsButtons`: drawn by `tools/gen_icon.py`.
+    pub const PROXY: usize = 11;
+}
+
+/// The application icon, a shield that glows in the colour of the connection state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shield {
+    Stopped,
+    Connecting,
+    Running,
+    Error,
+}
+
+impl Shield {
+    pub fn of(status: &crate::view_model::ClientStatus) -> Self {
+        use crate::view_model::ConnectionState as S;
+        match status.state {
+            _ if status.failed => Self::Error,
+            S::Stopped => Self::Stopped,
+            S::Connecting(_) => Self::Connecting,
+            S::Running => Self::Running,
+        }
+    }
+
+    /// `size`×`size` pixels.
+    pub fn image(self, size: u32) -> image::RgbaImage {
+        let png: &[u8] = match self {
+            Self::Stopped => include_bytes!("../assets/icons/shield-stopped.png"),
+            Self::Connecting => include_bytes!("../assets/icons/shield-connecting.png"),
+            Self::Running => include_bytes!("../assets/icons/shield-running.png"),
+            Self::Error => include_bytes!("../assets/icons/shield-error.png"),
+        };
+        // Embedded assets, decoded by a test.
+        let image = image::load_from_memory_with_format(png, image::ImageFormat::Png).unwrap_or_default();
+        image::imageops::resize(&image.to_rgba8(), size, size, image::imageops::FilterType::Lanczos3)
+    }
 }
 
 /// `lsMain` (16×16): options tabs and grid headers.
@@ -124,6 +160,8 @@ struct Icons {
     buttons: [Strip; 2],
     main: [Strip; 2],
     menus: [Strip; 2],
+    /// White, tinted with the text colour.
+    proxy: Strip,
     flags: Strip,
 }
 
@@ -139,6 +177,7 @@ impl Icons {
             buttons: [strip!(ctx, "ICON_BUTTONS_DARK", BUTTON), strip!(ctx, "ICON_BUTTONS_LIGHT", BUTTON)],
             main: [strip!(ctx, "ICON_MAIN_DARK", SMALL), strip!(ctx, "ICON_MAIN_LIGHT", SMALL)],
             menus: [strip!(ctx, "ICON_MENUS_DARK", SMALL), strip!(ctx, "ICON_MENUS_LIGHT", SMALL)],
+            proxy: strip!(ctx, "proxy", BUTTON),
             flags: strip!(ctx, "ICON_FLAGS", FLAG),
         }
     }
@@ -160,7 +199,12 @@ fn shade(ui: &Ui) -> usize {
 
 /// A 20×20 `lsButtons` icon for the current visuals.
 pub fn button(ui: &Ui, index: usize) -> Image<'static> {
-    Icons::get(ui.ctx()).buttons[shade(ui)].image(index)
+    let icons = Icons::get(ui.ctx());
+    if index == button::PROXY {
+        let color = if ui.visuals().dark_mode { egui::Color32::WHITE } else { egui::Color32::BLACK };
+        return icons.proxy.image(0).tint(color);
+    }
+    icons.buttons[shade(ui)].image(index)
 }
 
 /// A 16×16 `lsMain` icon for the current visuals.
@@ -200,10 +244,17 @@ mod tests {
             (&icons.main[1], 26),
             (&icons.menus[0], 83),
             (&icons.menus[1], 83),
+            (&icons.proxy, 1),
             (&icons.flags, tcp_core::model::MAX_COUNTRIES),
         ] {
             assert_eq!(strip.count, count);
         }
+        // The centre of the shield glows in the colour of the state.
+        let glow = |shield: Shield| shield.image(64).get_pixel(32, 33).0;
+        let [r, g, b, a] = glow(Shield::Running);
+        assert!(g > r && g > b && a == 255);
+        let [r, g, b, a] = glow(Shield::Error);
+        assert!(r > g && r > b && a == 255);
     }
 
     #[test]

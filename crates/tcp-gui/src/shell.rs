@@ -33,6 +33,52 @@ pub fn open_path(path: &Path) -> std::io::Result<()> {
     open(target)
 }
 
+/// Shows `shield` in the title bar and the task bar.
+#[cfg(not(windows))]
+pub fn set_window_icon(ctx: &egui::Context, _frame: &eframe::Frame, shield: crate::icons::Shield) {
+    let image = shield.image(64);
+    let (width, height) = image.dimensions();
+    let icon = egui::IconData { rgba: image.into_raw(), width, height };
+    ctx.send_viewport_cmd(egui::ViewportCommand::Icon(Some(std::sync::Arc::new(icon))));
+}
+
+/// Shows `shield` in the title bar and the task bar. `ViewportCommand::Icon` would only
+/// change the small icon, not the one of the task bar.
+#[cfg(windows)]
+pub fn set_window_icon(_ctx: &egui::Context, frame: &eframe::Frame, shield: crate::icons::Shield) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateIconFromResourceEx, GetSystemMetrics, ICON_BIG, ICON_SMALL, LR_DEFAULTCOLOR, SM_CXICON, SM_CXSMICON,
+        SendMessageW, WM_SETICON,
+    };
+    /// Icon handles by state and size, kept for the life of the process.
+    static ICONS: std::sync::Mutex<[[isize; 2]; 4]> = std::sync::Mutex::new([[0; 2]; 4]);
+
+    let Ok(handle) = frame.window_handle() else { return };
+    let RawWindowHandle::Win32(window) = handle.as_raw() else { return };
+    let mut icons = ICONS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for (slot, (kind, metric)) in [(ICON_BIG, SM_CXICON), (ICON_SMALL, SM_CXSMICON)].into_iter().enumerate() {
+        let icon = &mut icons[shield as usize][slot];
+        if *icon == 0 {
+            // SAFETY: no preconditions.
+            let size = unsafe { GetSystemMetrics(metric) }.max(16);
+            let mut png = std::io::Cursor::new(Vec::new());
+            if shield.image(size as u32).write_to(&mut png, image::ImageFormat::Png).is_err() {
+                return;
+            }
+            let png = png.into_inner();
+            // SAFETY: `png` is a valid icon image of the given length; the call copies it.
+            *icon = unsafe {
+                CreateIconFromResourceEx(png.as_ptr(), png.len() as u32, 1, 0x0003_0000, size, size, LR_DEFAULTCOLOR)
+            } as isize;
+        }
+        if *icon != 0 {
+            // SAFETY: the window belongs to this thread and the icon is never destroyed.
+            unsafe { SendMessageW(window.hwnd.get() as _, WM_SETICON, kind as usize, *icon) };
+        }
+    }
+}
+
 /// `btnCreateProfileClick`: a desktop shortcut that starts the program with `profile`.
 pub fn create_profile_shortcut(profile: &str) -> std::io::Result<()> {
     use std::io::{Error, ErrorKind};

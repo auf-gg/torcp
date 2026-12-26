@@ -17,6 +17,8 @@ pub enum ConnectionState {
 #[derive(Clone, Debug)]
 pub struct ClientStatus {
     pub state: ConnectionState,
+    /// Tor did not start, stopped by itself or cannot reach the network.
+    pub failed: bool,
     pub version: String,
     pub exit_ip: String,
     pub country: String,
@@ -58,6 +60,7 @@ impl Default for ClientStatus {
     fn default() -> Self {
         Self {
             state: ConnectionState::Stopped,
+            failed: false,
             version: String::new(),
             exit_ip: String::new(),
             country: String::new(),
@@ -82,6 +85,16 @@ pub enum GridKind {
     CircuitInfo,
     Streams,
     StreamInfo,
+}
+
+/// The last check of an exit proxy.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProxyCheck {
+    /// Ping, progress or the reason of the failure.
+    pub text: String,
+    pub failed: bool,
+    /// The address that sites see.
+    pub ip: Option<std::net::IpAddr>,
 }
 
 pub enum AppEvent {
@@ -110,8 +123,10 @@ pub enum AppEvent {
     Clipboard { text: String, note: String },
     /// Scanner progress text; `None` = no scan running.
     Scan(Option<String>),
-    /// Exit proxy check result text keyed by `exit_proxy_key` (`host:port:user`).
-    ExitProxyCheck { key: String, text: String },
+    /// The country database was loaded.
+    GeoIp(Arc<tcp_core::geoip::GeoIpDb>),
+    /// Exit proxy check result keyed by `exit_proxy_key` (`host:port:user`).
+    ExitProxyCheck { key: String, check: ProxyCheck },
     Command(AppCommand),
     Error(String),
 }
@@ -127,8 +142,8 @@ pub enum AppCommand {
     RelaysFilter(tcp_core::routers::RoutersFilterState),
     /// Add/remove relays to a favourites or exclude list (`AddToNodesListClick`,
     /// `RemoveFromNodeListClick`).
-    /// `btnExitProxyCheck`: check every exit proxy through tor.
-    CheckExitProxies,
+    /// `btnExitProxyCheck`: check the exit proxy with this key, or all, through tor.
+    CheckExitProxies(Option<String>),
     /// `ScannerMenuClick`: ping / availability scan of relays (`ids` for `Selected`).
     Scan {
         scan_type: tcp_core::model::ScanType,

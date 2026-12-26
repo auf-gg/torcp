@@ -54,11 +54,8 @@ fn main() -> eframe::Result<()> {
             .with_app_id("tor-control-panel")
             .with_inner_size(tcp_gui::app::FULL_SIZE)
             .with_min_inner_size(tcp_gui::app::FULL_SIZE)
-            .with_icon(egui::IconData {
-                rgba: tcp_gui::tray::icon_rgba(tcp_gui::view_model::ConnectionState::Stopped),
-                width: 32,
-                height: 32,
-            }),
+            // Empty: no egui icon. `App` sets the shield of the current state.
+            .with_icon(egui::IconData::default()),
         ..Default::default()
     };
     eframe::run_native(

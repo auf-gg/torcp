@@ -31,14 +31,15 @@ use tcp_tor::control::{
     control_events,
 };
 use tcp_tor::exit_proxy::{
-    ExitProxyCheckState, ExitProxyEvent, ExitProxyHandle, ExitProxyInfo, exit_proxy_key,
+    ExitProxyCheckState, ExitProxyEvent, ExitProxyHandle, ExitProxyInfo, check_result_text, exit_proxy_key,
 };
 use tcp_tor::net::{CheckProxy, NetEvent, NetHandle};
 use tcp_tor::process::{LogSeverity, ProcessEvent, TorHandle, TorLaunch, TorProcess};
 
 use crate::i18n_shim::tr;
+use crate::ui::proxies::proxy_info;
 use crate::view_model::{
-    AppCommand, AppEvent, ClientStatus, CommandSink, ConnectionState, EventSink, GridKind,
+    AppCommand, AppEvent, ClientStatus, CommandSink, ConnectionState, EventSink, GridKind, ProxyCheck,
 };
 use crate::widgets::log_view::{LogLevel, LogLine};
 
@@ -97,7 +98,7 @@ struct Controller {
     circuits_dirty: bool,
     revision: u64,
     db: RouterDb,
-    geoip: GeoIpDb,
+    geoip: Arc<GeoIpDb>,
     geoip_rx: Option<oneshot::Receiver<GeoIpDb>>,
     cache_rx: Option<oneshot::Receiver<CacheLoad>>,
     relay_filter: tcp_core::routers::RelayFilter,
@@ -161,7 +162,7 @@ impl Controller {
             circuits_dirty: false,
             revision: 0,
             db: RouterDb::default(),
-            geoip: GeoIpDb::default(),
+            geoip: Arc::default(),
             geoip_rx: None,
             cache_rx: None,
             relay_filter: tcp_core::routers::RelayFilter::default(),
@@ -203,6 +204,14 @@ impl Controller {
         self.emit(AppEvent::Error(text.into()));
     }
 
+    /// Red icon until tor works again or is started again.
+    fn set_failed(&mut self, failed: bool) {
+        if self.status.failed != failed {
+            self.status.failed = failed;
+            self.publish_status();
+        }
+    }
+
     fn publish_status(&self) {
         self.emit(AppEvent::Status(Box::new(self.status.clone())));
     }
@@ -230,7 +239,8 @@ impl Controller {
                 Some(event) = recv_opt(&mut self.exit_rx) => self.exit_proxy_event(event),
                 Some(event) = recv_opt(&mut self.scan_rx) => self.scan_event(event),
                 Some(db) = once_opt(&mut self.geoip_rx) => {
-                    self.geoip = db;
+                    self.geoip = Arc::new(db);
+                    self.emit(AppEvent::GeoIp(self.geoip.clone()));
                     self.db.refresh_geoip(&self.geoip);
                     self.publish_relays();
                 }
@@ -259,11 +269,15 @@ impl Controller {
         let waker = self.waker.clone();
         tokio::task::spawn_blocking(move || {
             let mut db = GeoIpDb::default();
-            if let Some(p) = v4.and_then(|p| File::open(p).ok()) {
-                let _ = db.load_ipv4(BufReader::new(p));
+            if let Some(p) = v4.and_then(|p| File::open(p).ok())
+                && let Err(e) = db.load_ipv4(BufReader::new(p))
+            {
+                tracing::warn!("geoip: {e}");
             }
-            if let Some(p) = v6.and_then(|p| File::open(p).ok()) {
-                let _ = db.load_ipv6(BufReader::new(p));
+            if let Some(p) = v6.and_then(|p| File::open(p).ok())
+                && let Err(e) = db.load_ipv6(BufReader::new(p))
+            {
+                tracing::warn!("geoip6: {e}");
             }
             let _ = tx.send(db);
             waker();
@@ -391,6 +405,7 @@ impl Controller {
         let status = self.settings.status.clone();
         let scanner = self.settings.scanner.clone();
         let current_filter = std::mem::take(&mut self.settings.routers.current_filter);
+        let old_chain = exit_chain(&self.settings);
         self.settings = settings;
         // The Relays panel owns the current filter (it never goes through Options).
         self.settings.routers.current_filter = current_filter;
@@ -406,7 +421,18 @@ impl Controller {
         self.status.socks = self.socks_text();
         self.status.http = self.http_text();
         if let Some(handle) = &self.exit_proxy {
+            let n = &self.settings.network;
+            handle.set_tor_socks(&n.socks_host, n.socks_port as u16);
             handle.set_list(exit_proxy_list(&self.settings));
+        }
+        let chain = exit_chain(&self.settings);
+        if self.status.state == ConnectionState::Running && chain != old_chain {
+            if chain.is_some() {
+                self.start_exit_chain_soon();
+            } else if let Some(handle) = &self.exit_proxy {
+                handle.stop_server().await;
+                self.status.exit_chain.clear();
+            }
         }
         if self.control.is_some() {
             self.server_info_pending = true;
@@ -659,7 +685,7 @@ impl Controller {
                     self.emit(AppEvent::NodeMenu(Box::new(menu)));
                 }
             }
-            AppCommand::CheckExitProxies => self.check_exit_proxies(),
+            AppCommand::CheckExitProxies(key) => self.check_exit_proxies(key.as_deref()),
             AppCommand::Scan { scan_type, purpose, ids } => self.request_scan(scan_type, purpose, ids),
             AppCommand::StopScan => self.stop_scan(),
             AppCommand::AutoSelect => self.auto_select().await,
@@ -710,6 +736,12 @@ impl Controller {
                 log.scroll_bars = ui.log.scroll_bars;
                 log.separate_type = ui.log.separate_type;
                 log.write_log_file = ui.log.write_log_file;
+                if self.settings.exit_proxies != ui.exit_proxies {
+                    self.settings.exit_proxies = ui.exit_proxies.clone();
+                    if let Some(handle) = &self.exit_proxy {
+                        handle.set_list(exit_proxy_list(&self.settings));
+                    }
+                }
                 self.settings.scanner.manual_ping_measure = ui.scanner.manual_ping_measure;
                 self.settings.scanner.manual_detect_alive_nodes = ui.scanner.manual_detect_alive_nodes;
                 self.settings.network.check_ip_proxy_type = ui.network.check_ip_proxy_type;
@@ -798,6 +830,8 @@ impl Controller {
         if self.tor.is_some() {
             return;
         }
+        // Every early return below is a failed start.
+        self.set_failed(true);
         let Some(exe) = self.paths.find_tor() else {
             self.notice(tr("gui.err.no_tor", "tor executable not found (Tor folder next to the program or tor in PATH)"));
             return;
@@ -817,6 +851,7 @@ impl Controller {
                 self.process_rx = Some(rx);
                 self.stopping = false;
                 self.status.state = ConnectionState::Connecting(0);
+                self.status.failed = false;
                 self.publish_status();
                 self.connect_control(started);
             }
@@ -881,6 +916,7 @@ impl Controller {
                 if !self.stopping {
                     self.notice(format!("{}: {e}", tr("gui.err.control", "Control port connection failed")));
                     self.stop_tor().await;
+                    self.set_failed(true);
                 }
             }
         }
@@ -924,6 +960,7 @@ impl Controller {
         self.last_bandwidth = None;
         self.totals_seen = (0, 0);
         self.status.state = ConnectionState::Stopped;
+        self.status.failed = false;
         self.status.exit_ip.clear();
         self.status.country.clear();
         self.status.country_code.clear();
@@ -957,6 +994,7 @@ impl Controller {
                     self.notice(format!("{} ({:?})", tr("gui.err.exited", "tor exited"), info.reason));
                 }
                 self.after_stop();
+                self.set_failed(!self.stopping);
             }
             ProcessEvent::Started { .. } => {}
         }
@@ -1021,9 +1059,13 @@ impl Controller {
         match event {
             ControlEvent::Tor(event) => {
                 match &event {
-                    TorEvent::StatusClient(TorClientStatus::Bootstrap { progress, .. }) => {
-                        self.bootstrap(*progress)
+                    TorEvent::StatusClient(TorClientStatus::Bootstrap { progress, severity, .. }) => {
+                        self.bootstrap(*progress);
+                        // Tor reports a connection problem as a warning about the current step.
+                        self.set_failed(matches!(severity.as_str(), "WARN" | "ERR"));
                     }
+                    TorEvent::StatusClient(TorClientStatus::CircuitNotEstablished { .. }) => self.set_failed(true),
+                    TorEvent::StatusClient(TorClientStatus::CircuitEstablished) => self.set_failed(false),
                     TorEvent::NewConsensus { .. } => self.load_tor_cache(),
                     _ => {}
                 }
@@ -1513,7 +1555,8 @@ impl Controller {
         self.publish_status();
     }
 
-    fn check_exit_proxies(&mut self) {
+    /// `key`: one proxy; otherwise the whole list.
+    fn check_exit_proxies(&mut self, key: Option<&str>) {
         if self.control.is_none() {
             self.notice(tr("gui.err.not_running", "Start Tor first"));
             return;
@@ -1521,11 +1564,9 @@ impl Controller {
         let handle = self.exit_proxy_handle();
         let host = "check.torproject.org";
         for info in exit_proxy_list(&self.settings) {
-            self.emit(AppEvent::ExitProxyCheck {
-                key: exit_proxy_key(&info),
-                text: tr("gui.exit_proxy.checking", "Checking…"),
-            });
-            handle.check(&info, host, 443);
+            if key.is_none_or(|key| key == exit_proxy_key(&info)) {
+                handle.check(&info, host, 443);
+            }
         }
     }
 
@@ -1537,16 +1578,9 @@ impl Controller {
         };
         for key in keys {
             let Some(result) = handle.check_result(&key) else { continue };
-            let text = match result.state {
-                ExitProxyCheckState::None => "-".to_owned(),
-                ExitProxyCheckState::Checking => tr("gui.exit_proxy.checking", "Checking…"),
-                ExitProxyCheckState::Ok => match result.ping {
-                    tcp_core::model::Ping::Ms(ms) => format!("{} ({ms} {})", tr("gui.exit_proxy.ok", "OK"), tr("gui.ms", "ms")),
-                    _ => tr("gui.exit_proxy.ok", "OK"),
-                },
-                ExitProxyCheckState::Fail => format!("{}: {:?}", tr("gui.exit_proxy.fail", "Failed"), result.error),
-            };
-            self.emit(AppEvent::ExitProxyCheck { key, text });
+            let text = check_result_text(&result, &|id| tr(id, id), &|ms| format!("{ms} {}", tr("gui.ms", "ms")));
+            let check = ProxyCheck { text, failed: result.state == ExitProxyCheckState::Fail, ip: result.ip };
+            self.emit(AppEvent::ExitProxyCheck { key, check });
         }
     }
 
@@ -1739,18 +1773,13 @@ fn bridge_cert(data_dir: &std::path::Path) -> Option<String> {
 }
 
 fn exit_proxy_list(settings: &Settings) -> Vec<ExitProxyInfo> {
-    settings
-        .exit_proxies
-        .iter()
-        .filter(|p| !p.host.trim().is_empty())
-        .map(|p| ExitProxyInfo {
-            host: p.host.trim().trim_start_matches('[').trim_end_matches(']').to_owned(),
-            port: p.port.clamp(1, 65535) as u16,
-            user: p.user.clone(),
-            password: p.password.clone(),
-            active: p.active,
-        })
-        .collect()
+    settings.exit_proxies.iter().map(proxy_info).filter(|p| !p.host.is_empty()).collect()
+}
+
+/// Where the chain port listens; `None` when it is off.
+fn exit_chain(settings: &Settings) -> Option<(String, u16)> {
+    let n = &settings.network;
+    n.use_exit_chain.then(|| (n.exit_chain_host.clone(), n.exit_chain_port as u16))
 }
 
 fn issue_text(issue: &tcp_core::apply::Issue) -> String {

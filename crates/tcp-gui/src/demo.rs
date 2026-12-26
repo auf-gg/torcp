@@ -25,6 +25,7 @@ impl DemoSource {
     pub fn new(sink: EventSink) -> Self {
         let status = ClientStatus {
             state: ConnectionState::Running,
+            failed: false,
             version: "0.4.8.18".into(),
             exit_ip: "192.0.2.42".into(),
             country: "Germany".into(),
@@ -62,6 +63,12 @@ impl DemoSource {
         }
         for i in 0..3600 {
             let _ = source.sink.send(AppEvent::Traffic(sample(i)));
+        }
+        // Documentation ranges: 192.0.2.0/24, 198.51.100.0/24 and 203.0.113.0/24.
+        let ranges = "3221225984,3221226239,de\n3325256704,3325256959,nl\n3405803776,3405804031,fr\n";
+        let mut geoip = tcp_core::geoip::GeoIpDb::default();
+        if geoip.load_ipv4(ranges.as_bytes()).is_ok() {
+            let _ = source.sink.send(AppEvent::GeoIp(std::sync::Arc::new(geoip)));
         }
         for i in 0..200 {
             let level = if i % 37 == 0 {

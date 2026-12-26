@@ -6,7 +6,7 @@
 use egui::Ui;
 use tcp_core::model::{COUNTRY_CODES, MAX_COUNTRIES};
 use tcp_core::settings::{
-    BridgesType, BuiltinDefaults, ExitProxySettings, FallbackDirsType, HiddenServicePort, HiddenServiceSettings,
+    BridgesType, BuiltinDefaults, FallbackDirsType, HiddenServicePort, HiddenServiceSettings,
     NodesListType, ServerMode, Settings, TransportKind, TransportSettings, TransportState,
 };
 
@@ -804,50 +804,6 @@ fn onion_address(name: &str) -> Option<String> {
     let dir = PATHS.get()?.services_dir.join(name);
     let text = std::fs::read_to_string(dir.join("hostname")).ok()?;
     Some(text.trim().to_owned()).filter(|s| s.ends_with(".onion"))
-}
-
-/// ExitProxyForm: the exit proxy list (host, port, user, password, active) with checks.
-/// True when the check was asked for.
-pub fn exit_proxies(ui: &mut Ui, proxies: &mut Vec<ExitProxySettings>, checks: &std::collections::HashMap<String, String>) -> bool {
-    let mut check = false;
-    {
-        let mut remove = None;
-        egui::Grid::new("exit-proxies").num_columns(7).spacing([8.0, 4.0]).show(ui, |ui| {
-            ui.label("");
-            ui.strong(tr("gui.host", "Host"));
-            ui.strong(tr("153", "Port"));
-            ui.strong(tr("gui.user", "User"));
-            ui.strong(tr("130", "Password"));
-            ui.strong(tr("199", "State"));
-            ui.label("");
-            ui.end_row();
-            for (i, p) in proxies.iter_mut().enumerate() {
-                ui.checkbox(&mut p.active, "");
-                ui.add(egui::TextEdit::singleline(&mut p.host).desired_width(170.0));
-                ui.add(egui::DragValue::new(&mut p.port).range(1..=65535));
-                ui.add(egui::TextEdit::singleline(&mut p.user).desired_width(90.0));
-                ui.add(egui::TextEdit::singleline(&mut p.password).password(true).desired_width(90.0));
-                let key = format!("{}:{}:{}", p.host.trim_start_matches('[').trim_end_matches(']').to_lowercase(), p.port, p.user);
-                ui.label(checks.get(&key).cloned().unwrap_or_else(|| "-".into()));
-                if crate::icons::menu_button(ui, crate::icons::menu::DELETE).clicked() {
-                    remove = Some(i);
-                }
-                ui.end_row();
-            }
-        });
-        if let Some(i) = remove {
-            proxies.remove(i);
-        }
-        ui.horizontal(|ui| {
-            if ui.button(tr("gui.exit_proxy.add", "+ Proxy")).clicked() {
-                proxies.push(ExitProxySettings { active: true, ..ExitProxySettings::default() });
-            }
-            if ui.button(tr("gui.exit_proxy.check", "Check through Tor")).clicked() {
-                check = true;
-            }
-        });
-    }
-    check
 }
 
 #[cfg(test)]

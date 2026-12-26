@@ -299,39 +299,53 @@ es = "Cadena de salida iniciada"
 zh = "出口链已启动"
 
 ["exit_proxy.add"]
-en = "+ Proxy"
-ru = "+ Прокси"
-de = "+ Proxy"
-es = "+ Proxy"
-zh = "+ 代理"
+en = "Add"
+ru = "Добавить"
+de = "Hinzufügen"
+es = "Añadir"
+zh = "添加"
 
-["exit_proxy.check"]
-en = "Check through Tor"
-ru = "Проверить через Tor"
-de = "Über Tor prüfen"
-es = "Comprobar a través de Tor"
-zh = "通过 Tor 检查"
+["exit_proxy.delete"]
+en = "Delete"
+ru = "Удалить"
+de = "Löschen"
+es = "Eliminar"
+zh = "删除"
 
-["exit_proxy.checking"]
-en = "Checking…"
-ru = "Проверка…"
-de = "Wird geprüft…"
-es = "Comprobando…"
-zh = "正在检查…"
+["exit_proxy.exit_ip"]
+en = "Exit IP and country"
+ru = "Выходной IP и страна"
+de = "Exit-IP und Land"
+es = "IP de salida y país"
+zh = "出口 IP 和国家"
 
-["exit_proxy.fail"]
-en = "Failed"
-ru = "Ошибка"
-de = "Fehlgeschlagen"
-es = "Error"
-zh = "失败"
+["exit_proxy.hint"]
+en = "Local SOCKS5 port: application → Tor → selected proxy → Internet. The proxies are listed on the Proxy panel."
+ru = "Локальный SOCKS5-порт: приложение → Tor → выбранный прокси → Интернет. Список прокси — на панели «Proxy»."
+de = "Lokaler SOCKS5-Port: Anwendung → Tor → ausgewählter Proxy → Internet. Die Proxys stehen im Bereich „Proxy“."
+es = "Puerto SOCKS5 local: aplicación → Tor → proxy seleccionado → Internet. Los proxies están en el panel «Proxy»."
+zh = "本地 SOCKS5 端口：应用程序 → Tor → 所选代理 → 互联网。代理列表位于“代理”面板。"
 
-["exit_proxy.ok"]
-en = "OK"
-ru = "Работает"
-de = "OK"
-es = "OK"
-zh = "正常"
+["exit_proxy.off"]
+en = "The port is off: the selected proxy is not in use"
+ru = "Порт выключен: выбранный прокси не используется"
+de = "Der Port ist aus: Der ausgewählte Proxy wird nicht verwendet"
+es = "El puerto está desactivado: el proxy seleccionado no se usa"
+zh = "端口已关闭：所选代理未被使用"
+
+["exit_proxy.route"]
+en = "application → Tor → selected proxy → Internet"
+ru = "приложение → Tor → выбранный прокси → Интернет"
+de = "Anwendung → Tor → ausgewählter Proxy → Internet"
+es = "aplicación → Tor → proxy seleccionado → Internet"
+zh = "应用程序 → Tor → 所选代理 → 互联网"
+
+["exit_proxy.use"]
+en = "Exit through this proxy"
+ru = "Выходить через этот прокси"
+de = "Über diesen Proxy ausgehen"
+es = "Salir a través de este proxy"
+zh = "通过此代理出口"
 
 ["exits"]
 en = "Exits"
@@ -613,13 +627,6 @@ de = "keine private Schnittstelle oder kein Gateway"
 es = "sin interfaz privada ni puerta de enlace"
 zh = "没有私有接口或网关"
 
-["user"]
-en = "User"
-ru = "Логин"
-de = "Benutzer"
-es = "Usuario"
-zh = "用户名"
-
 ["zoom"]
 en = "Zoom"
 ru = "Масштаб"
@@ -640,3 +647,10 @@ ru = "Нет"
 de = "Nein"
 es = "No"
 zh = "否"
+
+["proxy"]
+en = "Proxy"
+ru = "Proxy"
+de = "Proxy"
+es = "Proxy"
+zh = "代理"

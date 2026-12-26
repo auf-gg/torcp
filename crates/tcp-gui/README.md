@@ -20,6 +20,16 @@ Main.dfm order but take the size of the window. `theme::install_style` sets the 
 and the spacing of the VCL controls; keep new controls to these metrics (rows about 23 px
 apart, 21 px high). On Windows the font is the system's Tahoma.
 
+## Not in the original
+
+* The Proxy panel (`ui/proxies.rs`) replaces the `btnExitProxy` dialog; its button ends the
+  panel row, so `sbStayOnTop` and `sbDecreaseForm` stand above it. A check asks
+  `https://check.torproject.org/api/ip` through Tor and the proxy for the exit address.
+* The application icon (`icons::Shield`, drawn by `tools/gen_icon.py`) glows by state in the
+  title bar, the task bar and the tray: grey stopped, amber connecting, green connected, red
+  when `ClientStatus::failed` is set (tor did not start, exited, or reports that it cannot
+  connect).
+
 ## Integration boundary
 
 Domain types, including `SpeedSample`, come from `tcp_core::model`. Presentation rows

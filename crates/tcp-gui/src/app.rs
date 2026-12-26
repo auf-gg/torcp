@@ -115,8 +115,8 @@ pub struct App {
     paths: Option<tcp_core::paths::Paths>,
     /// `miAboutClick` dialog is open.
     about: bool,
-    /// `TExitProxy` dialog: the list being edited.
-    exit_proxies: Option<Vec<tcp_core::settings::ExitProxySettings>>,
+    /// The icon that the window shows now.
+    shield: Option<crate::icons::Shield>,
     /// `CheckOperationConfirmation` / `ShowMsg(mtQuestion)`: message, the command for
     /// "Yes" and the optional command for "No".
     confirm: Option<(String, AppCommand, Option<AppCommand>)>,
@@ -187,7 +187,7 @@ impl App {
             paths: None,
             confirm: None,
             about: false,
-            exit_proxies: None,
+            shield: None,
             visible: true,
             exiting: false,
             startup: true,
@@ -281,7 +281,7 @@ impl App {
             match event {
                 AppEvent::Status(status) => {
                     if let Some(tray) = &self.tray {
-                        tray.update(status.state);
+                        tray.update(&status);
                     }
                     self.status = *status;
                 }
@@ -316,7 +316,7 @@ impl App {
                     self.tray_ready = ready;
                     if ready {
                         if let Some(tray) = &self.tray {
-                            tray.update(self.status.state);
+                            tray.update(&self.status);
                         }
                         if self.startup && self.window.minimize_on.on_startup() {
                             self.set_visible(ctx, false);
@@ -340,8 +340,9 @@ impl App {
                     ctx.copy_text(text);
                     self.notice = Some(note);
                 }
-                AppEvent::ExitProxyCheck { key, text } => {
-                    self.views.options.exit_checks.insert(key, text);
+                AppEvent::GeoIp(geoip) => self.views.proxies.geoip = geoip,
+                AppEvent::ExitProxyCheck { key, check } => {
+                    self.views.proxies.checks.insert(key, check);
                 }
                 AppEvent::SettingsChanged(settings) => {
                     let had_changes = self.views.options.changed();
@@ -424,8 +425,15 @@ impl App {
         egui::Frame::central_panel(ui.style()).inner_margin(0).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
             self.header(ui);
+            if (self.window.compact || self.views.panel != Panel::Proxies)
+                && let Some(list) = self.views.proxies.draft.take()
+            {
+                // The panel was left while a field was being edited.
+                self.store_ui(|s| s.exit_proxies = list.clone(), false);
+            }
             if !self.window.compact {
                 match self.views.panel {
+                    Panel::Proxies => framed(ui, |ui| self.proxies_panel(ui)),
                     Panel::Options => {
                         let views = &mut self.views;
                         if views.options.show(ui, &mut self.theme, &views.relays.countries.rows) {
@@ -463,7 +471,6 @@ impl App {
                 }
             }
         });
-        self.exit_proxy_dialog(ui.ctx());
         self.confirm_dialog(ui.ctx());
         self.notice_popup(ui.ctx());
         self.about_dialog(ui.ctx());
@@ -526,7 +533,7 @@ impl App {
         for (i, panel) in Panel::ALL.into_iter().enumerate() {
             let i = i as i16;
             if compact {
-                let clicked = page.at(Bounds::new(124 + i * 42, 53, 40, 35), true, |ui| {
+                let clicked = page.at(Bounds::new(124 + i * 35, 53, 34, 35), true, |ui| {
                     let size = ui.max_rect().size();
                     let response = ui
                         .add_sized(size, egui::Button::image(icons::button(ui, panel.icon())))
@@ -539,9 +546,13 @@ impl App {
                 }
                 continue;
             }
-            // A panel button and its menu arrow take the place of one TSpeedButton.
-            let left = 124 + i * 121;
-            let clicked = page.at(Bounds::new(left, 53, 119 - ARROW_WIDTH, 35), true, |ui| {
+            // A panel button and its menu arrow take the place of one TSpeedButton. The row
+            // is as wide as in Main.dfm with sbStayOnTop and sbDecreaseForm, which stand
+            // above it, and has the Proxy button at its end.
+            let left = 124 + i * 116;
+            let arrow = if panel == Panel::Proxies { 0 } else { ARROW_WIDTH };
+            let width = if panel == Panel::Proxies { 797 - left } else { 114 };
+            let clicked = page.at(Bounds::new(left, 53, width - arrow, 35), true, |ui| {
                 let size = ui.max_rect().size();
                 let face = egui::Button::image_and_text(icons::button(ui, panel.icon()), panel.label())
                     .truncate()
@@ -553,9 +564,11 @@ impl App {
             if clicked {
                 self.commands.push(AppCommand::ShowPanel(panel));
             }
-            page.at(Bounds::new(left + 119 - ARROW_WIDTH, 53, ARROW_WIDTH, 35), true, |ui| {
-                arrow_button(ui).ui(ui, |ui| self.panel_menu(ui, panel));
-            });
+            if arrow > 0 {
+                page.at(Bounds::new(left + width - arrow, 53, arrow, 35), true, |ui| {
+                    arrow_button(ui).ui(ui, |ui| self.panel_menu(ui, panel));
+                });
+            }
         }
         if compact {
             // The compact form has neither sbStayOnTop nor sbDecreaseForm: a panel button
@@ -563,13 +576,6 @@ impl App {
             return;
         }
 
-        let clicked = page.at(Bounds::new(487, 3, 119, 48), true, |ui| {
-            let size = ui.max_rect().size();
-            ui.add_sized(size, egui::Button::new(tr("708", "Exit proxies")).wrap()).clicked()
-        });
-        if clicked {
-            self.exit_proxies = Some(self.views.options.applied.exit_proxies.clone());
-        }
         // lbScanType and pbScanProgress; the demo banner takes their place.
         let info = if self.demo.is_some() {
             Some(tr("gui.demo.banner", "DEMO · Synthetic data only. No Tor process or network connection is active."))
@@ -577,7 +583,7 @@ impl App {
             self.views.relays.scan.clone()
         };
         if let Some(info) = info {
-            page.at(Bounds::new(612, 9, 148, 18), true, |ui| {
+            page.at(Bounds::new(490, 9, 198, 18), true, |ui| {
                 ellipsis_label(ui, info);
             });
         }
@@ -585,12 +591,12 @@ impl App {
             let face = egui::Button::image(icons::menu(ui, icons::menu::SETTINGS)).min_size(ui.max_rect().size());
             egui::containers::menu::MenuButton::from_button(face).ui(ui, |ui| self.settings_menu(ui));
         });
-        let on_top = page.at(Bounds::new(729, 53, 33, 35), true, |ui| {
+        let on_top = page.at(Bounds::new(694, 3, 33, 24), true, |ui| {
             let size = ui.max_rect().size();
             let face = egui::Button::image(icons::button(ui, button::STAY_ON_TOP)).selected(self.window.stay_on_top);
             ui.add_sized(size, face).on_hover_text(tr("145", "Stay on top")).clicked()
         });
-        let decrease = page.at(Bounds::new(764, 53, 33, 35), true, |ui| {
+        let decrease = page.at(Bounds::new(729, 3, 33, 24), true, |ui| {
             let size = ui.max_rect().size();
             let face = egui::Button::image(icons::button(ui, button::DECREASE_FORM));
             ui.add_sized(size, face).on_hover_text(tr("328", "Compact mode")).clicked()
@@ -647,32 +653,17 @@ impl App {
         }
     }
 
-    /// ExitProxyForm (`btnExitProxyClick`): edits a copy, "OK" applies it.
-    fn exit_proxy_dialog(&mut self, ctx: &Context) {
-        let Some(proxies) = &mut self.exit_proxies else { return };
-        let checks = &self.views.options.exit_checks;
-        let (mut check, mut save, mut close) = (false, false, false);
-        let modal = egui::Modal::new(egui::Id::unique("exit-proxies")).show(ctx, |ui| {
-            ui.strong(tr("708", "Exit proxies"));
-            ui.add_space(4.0);
-            check = crate::ui::options::special::exit_proxies(ui, proxies, checks);
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                save = ui.button("OK").clicked();
-                close = ui.button(tr("116", "Cancel")).clicked();
-            });
-        });
-        close |= modal.should_close();
+    fn proxies_panel(&mut self, ui: &mut egui::Ui) {
+        let outcome = crate::ui::proxies::show(ui, &mut self.views.proxies, &self.views.options.applied);
+        if let Some(list) = outcome.list {
+            self.store_ui(|s| s.exit_proxies = list.clone(), false);
+        }
+        if let Some(on) = outcome.chain {
+            self.store_ui(|s| s.network.use_exit_chain = on, true);
+        }
         // The check runs on the saved list.
-        if (check || save) && *proxies != self.views.options.applied.exit_proxies {
-            let proxies = proxies.clone();
-            self.store_ui(|s| s.exit_proxies = proxies.clone(), true);
-        }
-        if check {
-            self.commands.push(AppCommand::CheckExitProxies);
-        }
-        if save || close {
-            self.exit_proxies = None;
+        if let Some(which) = outcome.check {
+            self.commands.push(AppCommand::CheckExitProxies(which));
         }
     }
 
@@ -1096,6 +1087,7 @@ impl App {
         }
         match panel {
             Panel::Relays => self.relays_menu(ui),
+            Panel::Proxies => {}
             Panel::Log => self.log_menu(ui),
             Panel::Status => {
                 let graph = &mut self.views.status.graph;
@@ -1196,7 +1188,12 @@ impl eframe::App for App {
         }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let shield = crate::icons::Shield::of(&self.status);
+        if self.shield != Some(shield) {
+            self.shield = Some(shield);
+            crate::shell::set_window_icon(ui.ctx(), frame, shield);
+        }
         self.show(ui);
     }
 

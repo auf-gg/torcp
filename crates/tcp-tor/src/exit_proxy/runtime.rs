@@ -24,6 +24,7 @@ use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
+use super::exit_ip::exit_ip;
 use super::relay::{RELAY_IDLE_TIMEOUT, relay};
 use super::socks5::{self, SOCKS_REP_NOT_ALLOWED, SOCKS_REP_SUCCESS};
 use super::tunnel::{
@@ -34,7 +35,6 @@ use super::{
     exit_proxy_key, remove_square_brackets,
 };
 use crate::Waker;
-use tcp_core::model::Ping;
 
 /// `MAX_CONNECTIONS`.
 const MAX_CONNECTIONS: usize = 512;
@@ -301,7 +301,8 @@ impl ExitProxyHandle {
         self.inner.connections.subscribe()
     }
 
-    /// `ExitProxyCheck`: checks `info` through Tor by connecting to `test_host:test_port`.
+    /// `ExitProxyCheck`: checks `info` through Tor by connecting to `test_host:test_port` and
+    /// asks that host for the exit address (`https://test_host/api/ip`).
     /// No-op while shutting down or when that proxy is already being checked. Progress is
     /// reported with [`ExitProxyEvent::CheckChanged`].
     pub fn check(&self, info: &ExitProxyInfo, test_host: &str, test_port: u16) {
@@ -322,9 +323,7 @@ impl ExitProxyHandle {
                 key.clone(),
                 ExitProxyCheckResult {
                     state: ExitProxyCheckState::Checking,
-                    ping: Ping::None,
-                    error: ExitProxyFailure::None,
-                    code: 0,
+                    ..ExitProxyCheckResult::default()
                 },
             );
             st.thread_count += 1;
@@ -481,11 +480,15 @@ async fn run_check(
 ) {
     let mut stopping = inner.stopping.subscribe();
     let target = socks5::encode_address(&test_host, test_port, false);
-    let res = tokio::select! {
-        () = wait_stop(&mut stopping) => TunnelResult::unavailable(),
-        r = open_tunnel(&tor_host, tor_port, &info, &target, CHECK_TOR_CONNECT_TIMEOUT) => match r {
-            Ok((_, res)) | Err(res) => res,
-        },
+    let check = async {
+        match open_tunnel(&tor_host, tor_port, &info, &target, CHECK_TOR_CONNECT_TIMEOUT).await {
+            Ok((stream, res)) => (res, exit_ip(stream, &test_host).await),
+            Err(res) => (res, None),
+        }
+    };
+    let (res, ip) = tokio::select! {
+        () = wait_stop(&mut stopping) => (TunnelResult::unavailable(), None),
+        r = check => r,
     };
     let result = ExitProxyCheckResult {
         state: if res.error == ExitProxyFailure::None {
@@ -496,6 +499,7 @@ async fn run_check(
         ping: res.ping,
         error: res.error,
         code: res.code,
+        ip,
     };
     inner.lock().results.insert(key.clone(), result);
     drop(guard);

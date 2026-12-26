@@ -29,9 +29,6 @@ pub struct OptionsViewState {
     /// `btnCreateProfileClick` input box: the name and the error of the last attempt.
     #[serde(skip)]
     pub new_profile: Option<(String, Option<String>)>,
-    /// Exit proxy check results by `host:port:user`.
-    #[serde(skip)]
-    pub exit_checks: std::collections::HashMap<String, String>,
 }
 
 impl OptionsViewState {
@@ -263,7 +260,9 @@ fn control(ui: &mut egui::Ui, field: &Field, v: &mut toml::Value) -> bool {
             } else {
                 let response = page::checkbox(ui, &mut on, &label_of(field));
                 if field.path == "network.use_exit_chain" {
-                    response.on_hover_text(tr("710", "")).changed()
+                    // String 710 of the original names a button that is a panel here.
+                    let hint = tr("gui.exit_proxy.hint", "Local SOCKS5 port: application → Tor → selected proxy → Internet. The proxies are listed on the Proxy panel.");
+                    response.on_hover_text(hint).changed()
                 } else {
                     response.changed()
                 }

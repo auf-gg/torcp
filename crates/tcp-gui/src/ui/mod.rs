@@ -2,6 +2,7 @@
 
 pub mod options;
 pub mod panels;
+pub mod proxies;
 pub mod relays;
 
 use serde::{Deserialize, Serialize};
@@ -19,15 +20,18 @@ pub enum Panel {
     Status,
     Circuits,
     Relays,
+    /// Not in Main.dfm: ExitProxyForm as a panel.
+    Proxies,
 }
 
 impl Panel {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Options,
         Self::Log,
         Self::Status,
         Self::Circuits,
         Self::Relays,
+        Self::Proxies,
     ];
     pub fn label(self) -> String {
         match self {
@@ -36,6 +40,7 @@ impl Panel {
             Self::Status => tr("282", "Status"),
             Self::Circuits => tr("327", "Circuits"),
             Self::Relays => tr("323", "Relays"),
+            Self::Proxies => tr("gui.proxy", "Proxy"),
         }
     }
     /// `sbShow*` image in `lsButtons`.
@@ -47,6 +52,7 @@ impl Panel {
             Self::Status => button::STATUS,
             Self::Circuits => button::CIRCUITS,
             Self::Relays => button::RELAYS,
+            Self::Proxies => button::PROXY,
         }
     }
 }
@@ -124,6 +130,8 @@ pub struct ViewState {
     pub status: StatusViewState,
     pub relays: RelaysViewState,
     pub circuits: CircuitsViewState,
+    #[serde(skip)]
+    pub proxies: proxies::ProxiesView,
     #[serde(skip)]
     pub log: crate::widgets::log_view::LogView,
 }

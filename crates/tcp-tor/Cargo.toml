@@ -18,6 +18,8 @@ sha2.workspace = true
 chrono.workspace = true
 if-addrs.workspace = true
 igd-next.workspace = true
+tokio-rustls.workspace = true
+webpki-roots.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_NetworkManagement_IpHelper"] }

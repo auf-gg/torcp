@@ -28,6 +28,14 @@ sys-locale = "0.3"
 # Decodes the Delphi image lists in assets/icons (PNG strips).
 image = { version = "0.25", default-features = false, features = ["png"] }
 
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
+# The icon of the executable.
+[build-dependencies]
+winresource = "0.1"
+
 [features]
 default = ["tray"]
 tray = ["dep:tray-icon", "dep:gtk"]
