@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Tor Control Panel
+Comment=Control a Tor client, bridges, relays and circuits
+Comment[ru]=Управление клиентом Tor, мостами, узлами и цепочками
+Exec=torcp
+Icon=torcp
+Terminal=false
+StartupWMClass=torcp
+Categories=Network;Security;
+Keywords=tor;proxy;bridge;privacy;

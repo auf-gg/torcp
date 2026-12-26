@@ -4,7 +4,7 @@
     python3 tools/gen_icon.py
 
 Writes crates/tcp-gui/assets/icons/shield-<state>.png (64x64) for the window and the tray,
-shield.ico for the Windows executable and proxy.png (20x20, white), the image of the Proxy
+shield.svg for the Linux packages, shield.ico for the Windows executable and proxy.png (20x20, white), the image of the Proxy
 button. Needs rsvg-convert and ImageMagick.
 """
 
@@ -59,6 +59,7 @@ def render(image: str, size: int) -> bytes:
 def main() -> None:
     for state, colors in STATES.items():
         (OUT / f"shield-{state}.png").write_bytes(render(svg(*colors), 64))
+    (OUT / "shield.svg").write_text(svg(*STATES["running"]) + "\n")
     (OUT / "proxy.png").write_bytes(render(PROXY, 20))
     # The file icon has no state: the green shield of a working connection.
     command = ["magick", "png:-", "-define", "icon:auto-resize=256,64,48,32,24,16", str(OUT / "shield.ico")]
