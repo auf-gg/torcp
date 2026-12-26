@@ -148,6 +148,124 @@ fn desktop_entry(program: &str, profile: &str, name: &str) -> String {
     )
 }
 
+/// Whether this program starts with `profile` when the user logs in.
+#[cfg(not(windows))]
+pub fn autostart(profile: &str) -> bool {
+    let text = autostart_file(profile).and_then(std::fs::read_to_string).unwrap_or_default();
+    let Ok(expected) = autostart_entry(profile) else { return false };
+    // Desktop environments add lines, and some switch an entry off with `Hidden`.
+    let command = expected.lines().find(|line| line.starts_with("Exec="));
+    command.is_some_and(|command| text.lines().any(|line| line == command)) && !text.lines().any(|line| line == "Hidden=true")
+}
+
+/// Starts this program with `profile` when the user logs in, or no longer does.
+#[cfg(not(windows))]
+pub fn set_autostart(profile: &str, on: bool) -> std::io::Result<()> {
+    let file = autostart_file(profile)?;
+    if on {
+        std::fs::create_dir_all(file.parent().unwrap_or(&file))?;
+        return std::fs::write(&file, autostart_entry(profile)?);
+    }
+    match std::fs::remove_file(&file) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// XDG Autostart.
+#[cfg(not(windows))]
+fn autostart_file(profile: &str) -> std::io::Result<std::path::PathBuf> {
+    let dirs = directories::BaseDirs::new().filter(|_| !cfg!(target_os = "macos"));
+    let dirs = dirs.ok_or(std::io::ErrorKind::Unsupported)?;
+    Ok(dirs.config_dir().join("autostart").join(format!("tor-control-panel-{profile}.desktop")))
+}
+
+#[cfg(not(windows))]
+fn autostart_entry(profile: &str) -> std::io::Result<String> {
+    Ok(desktop_entry(&std::env::current_exe()?.to_string_lossy(), profile, "Tor Control Panel"))
+}
+
+#[cfg(windows)]
+pub use registry::{autostart, set_autostart};
+
+/// The `Run` key of the current user.
+#[cfg(windows)]
+mod registry {
+    use std::ptr::null_mut;
+    use windows_sys::Win32::{
+        Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS},
+        System::Registry::{
+            HKEY_CURRENT_USER, REG_SZ, RRF_RT_ANY, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+        },
+    };
+
+    const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+    /// Task Manager keeps here what the user switched off: the first byte is odd then.
+    const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain([0]).collect()
+    }
+
+    fn name(profile: &str) -> Vec<u16> {
+        wide(&format!("Tor Control Panel ({profile})"))
+    }
+
+    /// Neither a path nor a profile name can hold a quote.
+    fn command(profile: &str) -> std::io::Result<Vec<u8>> {
+        let command = format!("\"{}\" \"--profile={profile}\"", std::env::current_exe()?.display());
+        Ok(wide(&command).into_iter().flat_map(u16::to_le_bytes).collect())
+    }
+
+    fn check(status: u32) -> std::io::Result<()> {
+        if status == ERROR_SUCCESS { Ok(()) } else { Err(std::io::Error::from_raw_os_error(status as i32)) }
+    }
+
+    fn read(key: &str, name: &[u16]) -> Option<Vec<u8>> {
+        let mut data = vec![0u8; 4096];
+        let mut len = data.len() as u32;
+        // SAFETY: both strings end with zero and `len` is the size of `data`.
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER, wide(key).as_ptr(), name.as_ptr(), RRF_RT_ANY,
+                null_mut(), data.as_mut_ptr().cast(), &mut len,
+            )
+        };
+        data.truncate(len as usize);
+        (status == ERROR_SUCCESS).then_some(data)
+    }
+
+    fn delete(key: &str, name: &[u16]) -> std::io::Result<()> {
+        // SAFETY: both strings end with zero.
+        match unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(key).as_ptr(), name.as_ptr()) } {
+            ERROR_FILE_NOT_FOUND => Ok(()),
+            status => check(status),
+        }
+    }
+
+    pub fn autostart(profile: &str) -> bool {
+        let name = name(profile);
+        let switched_off = read(APPROVED, &name).is_some_and(|data| data.first().is_some_and(|flag| flag & 1 == 1));
+        !switched_off && read(RUN, &name).is_some_and(|data| command(profile).is_ok_and(|command| command == data))
+    }
+
+    pub fn set_autostart(profile: &str, on: bool) -> std::io::Result<()> {
+        let name = name(profile);
+        delete(APPROVED, &name)?;
+        if !on {
+            return delete(RUN, &name);
+        }
+        let data = command(profile)?;
+        // SAFETY: the strings end with zero and the length is that of `data`.
+        check(unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER, wide(RUN).as_ptr(), name.as_ptr(), REG_SZ,
+                data.as_ptr().cast(), data.len() as u32,
+            )
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

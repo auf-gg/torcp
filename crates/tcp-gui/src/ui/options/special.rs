@@ -35,7 +35,42 @@ pub fn handled(path: &str) -> bool {
 }
 
 /// `cbxLanguage`, `cbxThemes`, `sbGeneratePassword` and `gbProfile`.
-pub fn general(page: &mut Page, draft: &mut Settings, theme: &mut Theme, new_profile: &mut Option<(String, Option<String>)>) {
+/// "Start with the system". Not in Main.dfm.
+#[derive(Default)]
+pub struct Autostart {
+    /// `None` until the system was asked.
+    on: Option<bool>,
+    error: Option<String>,
+}
+
+/// Like the theme this changes at once: the system keeps it, not the settings of the program.
+fn autostart(page: &mut Page, state: &mut Autostart) {
+    let profile = PATHS.get().map(|p| p.profile.as_str());
+    let mut on = *state.on.get_or_insert_with(|| profile.is_some_and(crate::shell::autostart));
+    page.at(Bounds::new(439, 325, 320, 17), profile.is_some(), |ui| {
+        let text = tr("gui.autostart", "Start with the system");
+        if page::checkbox(ui, &mut on, &text).changed()
+            && let Some(profile) = profile
+        {
+            state.error = crate::shell::set_autostart(profile, on).err().map(|e| e.to_string());
+            state.on = None;
+        }
+    });
+    if let Some(error) = &state.error {
+        page.area(Bounds::new(455, 346, 304, 34), true, |ui| {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        });
+    }
+}
+
+pub fn general(
+    page: &mut Page,
+    draft: &mut Settings,
+    theme: &mut Theme,
+    new_profile: &mut Option<(String, Option<String>)>,
+    start: &mut Autostart,
+) {
+    autostart(page, start);
     let languages = tcp_core::i18n::available_languages(None).unwrap_or_default();
     let names: Vec<&str> = languages.iter().map(|(_, info)| info.name.as_str()).collect();
     let mut index = languages

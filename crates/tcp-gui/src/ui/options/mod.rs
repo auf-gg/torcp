@@ -29,6 +29,8 @@ pub struct OptionsViewState {
     /// `btnCreateProfileClick` input box: the name and the error of the last attempt.
     #[serde(skip)]
     pub new_profile: Option<(String, Option<String>)>,
+    #[serde(skip)]
+    autostart: special::Autostart,
 }
 
 impl OptionsViewState {
@@ -65,7 +67,9 @@ impl OptionsViewState {
                 captions(&mut page, tab, &self.draft);
                 fields(&mut page, tab, &mut self.draft);
                 match tab {
-                    Tab::General => special::general(&mut page, &mut self.draft, theme, &mut self.new_profile),
+                    Tab::General => {
+                        special::general(&mut page, &mut self.draft, theme, &mut self.new_profile, &mut self.autostart);
+                    }
                     Tab::Network => special::bridges(&mut page, &mut self.draft),
                     Tab::Filter => special::country_filter(&mut page, &mut self.draft, countries),
                     Tab::Server => special::server(&mut page, &mut self.draft),

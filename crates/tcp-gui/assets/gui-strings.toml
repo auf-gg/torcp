@@ -4,6 +4,13 @@
 # Terms follow the Delphi translations (de: Brücke, Kette, Relais; es: puente,
 # circuito, relay; zh: 网桥, 链, 中继).
 
+["autostart"]
+en = "Start with the system"
+ru = "Запускать вместе с системой"
+de = "Mit dem System starten"
+es = "Iniciar con el sistema"
+zh = "随系统启动"
+
 ["light"]
 en = "Light"
 ru = "Светлая"
