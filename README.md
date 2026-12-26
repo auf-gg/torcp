@@ -34,9 +34,11 @@ CARGO_TARGET_DIR=target/win cargo build --release --target x86_64-pc-windows-gnu
 ```
 
 The executable needs only system DLLs (Windows 10 or newer). Release builds use the
-GUI subsystem, so no console window opens. Unpack the Tor Expert Bundle for Windows
-next to the executable: its `tor\` folder holds `tor.exe` and the pluggable
-transports, its `data\` folder the GeoIP files; both are found there.
+GUI subsystem, so no console window opens.
+
+`tools/package_windows.sh` builds the executable and packs it with the latest stable
+Tor Expert Bundle (signature checked; `tor\` holds `tor.exe` and the pluggable
+transports) and the country database into `target/win/dist/TorControlPanel-win64.zip`.
 
 ## Where things live
 
@@ -49,7 +51,10 @@ transports, its `data\` folder the GeoIP files; both are found there.
   Bundle unpacked there works as is (its bundled libraries and `pluggable_transports/`
   are picked up automatically on Linux).
 * GeoIP files: the profile directory, `<program dir>/Data/`, `<program dir>/Data/Tor/`,
-  `<program dir>/`, `/usr/share/tor/`.
+  `<program dir>/`, `/usr/share/tor/`. `tools/fetch_geoip.sh <directory>` downloads the
+  current `user-country` database of
+  [ip-location-db](https://github.com/sapics/ip-location-db) (public domain) in tor's
+  format; tor and the panel then use the same one.
 
 ## Crates
 
@@ -57,7 +62,7 @@ transports, its `data\` folder the GeoIP files; both are found there.
 |---|---|
 | `tcp-core` | model, IP/CIDR trees, validation, bridges, torrc editor, paths/profile lock, settings (TOML), i18n, GeoIP, consensus/descriptor parsing, relay database, settings → torrc (`apply`) |
 | `tcp-tor` | tor process (job object / PDEATHSIG), control port (SAFECOOKIE, events, circuit state), scanner, exit proxy chain, network helpers (exit check, DNS, UPnP) |
-| `tcp-gui` | egui application: main window, Options (7 tabs), Log, Status, Circuits, Relays, tray, runtime controller |
+| `tcp-gui` | egui application: main window, Options (7 tabs), Log, Status, Circuits, Relays, Proxy, tray, runtime controller |
 
 Regenerators (they read the original Delphi sources; pass the `source/` directory of a
 [Delphi checkout](https://github.com/abysshint/tor-control-panel)):
