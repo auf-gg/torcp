@@ -89,19 +89,22 @@ pub fn sample_down(data: &[[f64; 2]], threshold: usize) -> Vec<[f64; 2]> {
 }
 
 impl TrafficGraph {
-    pub fn show(&mut self, ui: &mut Ui, samples: &[SpeedSample]) {
-        self.period = self.period.min(PLOT_INTERVALS.len() - 1);
-        ui.horizontal_wrapped(|ui| {
-            egui::ComboBox::from_id_salt("traffic-period")
-                .selected_text(period_label(self.period))
-                .show_ui(ui, |ui| {
-                    for i in 0..PLOT_INTERVALS.len() {
-                        ui.selectable_value(&mut self.period, i, period_label(i));
-                    }
-                });
+    /// `miTrafficPeriod` and `miSelectGraph`.
+    pub fn menu(&mut self, ui: &mut Ui) {
+        ui.menu_button(tr("589", "Period"), |ui| {
+            for i in 0..PLOT_INTERVALS.len() {
+                ui.radio_value(&mut self.period, i, period_label(i));
+            }
+        });
+        ui.menu_button(tr("590", "Show Graphs"), |ui| {
             ui.checkbox(&mut self.download, tr("212", "Download"));
             ui.checkbox(&mut self.upload, tr("213", "Upload"));
         });
+    }
+
+    /// Fills the space of `ui`; the period and the lines are chosen in the context menu.
+    pub fn show(&mut self, ui: &mut Ui, samples: &[SpeedSample]) {
+        self.period = self.period.min(PLOT_INTERVALS.len() - 1);
         let period = PLOT_INTERVALS[self.period];
         let samples = &samples[samples.len().saturating_sub(period)..];
         let down_max = samples.iter().map(|s| s.down).max().unwrap_or(0);
@@ -110,9 +113,10 @@ impl TrafficGraph {
             .max(if self.upload { up_max } else { 0 })
             .max(1) as f32;
         let (rect, response) =
-            ui.allocate_exact_size(vec2(ui.available_width().max(100.0), 230.0), Sense::hover());
+            ui.allocate_exact_size(ui.available_size().max(vec2(100.0, 60.0)), Sense::click());
+        response.context_menu(|ui| self.menu(ui));
         let plot =
-            egui::Rect::from_min_max(rect.min + vec2(74.0, 10.0), rect.max - vec2(8.0, 24.0));
+            egui::Rect::from_min_max(rect.min + vec2(60.0, 10.0), rect.max - vec2(8.0, 20.0));
         let painter = ui.painter_at(rect);
         let grid = Stroke::new(0.6, ui.visuals().weak_text_color().gamma_multiply(0.5));
         for i in 0..=6 {
@@ -137,14 +141,14 @@ impl TrafficGraph {
             );
         }
         painter.text(
-            plot.left_bottom() + vec2(0.0, 8.0),
+            plot.left_bottom() + vec2(0.0, 5.0),
             Align2::LEFT_TOP,
             format!("-{}", period_label(self.period)),
             FontId::proportional(11.0),
             ui.visuals().weak_text_color(),
         );
         painter.text(
-            plot.right_bottom() + vec2(0.0, 8.0),
+            plot.right_bottom() + vec2(0.0, 5.0),
             Align2::RIGHT_TOP,
             format!("0 {}", tr("180", "s")),
             FontId::proportional(11.0),

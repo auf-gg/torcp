@@ -60,3 +60,11 @@ pub fn ellipsis_label(ui: &mut Ui, text: impl Into<String>) -> Response {
     ui.add(egui::Label::new(&text).truncate())
         .on_hover_text(text)
 }
+
+/// A `TSpeedButton` with a `GroupIndex` of its own: an image that stays down.
+pub fn toggle(ui: &mut Ui, image: usize, value: &mut bool, hint: &str) {
+    let face = egui::Button::image(crate::icons::main(ui, image)).selected(*value);
+    if ui.add_sized([24.0, 22.0], face).on_hover_text(hint).clicked() {
+        *value = !*value;
+    }
+}

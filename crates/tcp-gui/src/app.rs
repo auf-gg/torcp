@@ -11,16 +11,37 @@ use crate::{
     i18n_shim::tr,
     theme::Theme,
     tray::Tray,
-    ui::{Panel, ViewState, panels},
+    ui::{
+        Panel, ViewState,
+        options::{page::Page, spec_types::Bounds},
+        panels,
+    },
     view_model::{
         AppCommand, AppEvent, ClientStatus, CommandSink, ConnectionState, EventSink, GridKind,
         event_channel,
     },
-    widgets::helpers::ellipsis_label,
+    widgets::helpers::{ellipsis_label, toggle},
 };
 
-/// Width of the menu arrow beside a split button (a 16 px `lsMain` arrow and padding).
-const ARROW_WIDTH: f32 = 18.0;
+/// Width of the menu arrow of a split button (a 16 px `lsMain` arrow).
+const ARROW_WIDTH: i16 = 16;
+
+/// `UpdateFormSize`: client size of the full and the compact form.
+pub const FULL_SIZE: egui::Vec2 = vec2(800.0, 604.0);
+pub const COMPACT_SIZE: egui::Vec2 = vec2(335.0, 91.0);
+
+/// The free edge of `paLog`, `paCircuits` and `paRouters`.
+fn framed(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new().inner_margin(egui::Margin::symmetric(6, 4)).show(ui, add);
+}
+
+/// The menu half of a split button, over the whole place.
+fn arrow_button(ui: &mut egui::Ui) -> egui::containers::menu::MenuButton<'static> {
+    ui.spacing_mut().button_padding.x = 0.0;
+    let image = crate::icons::main(ui, crate::icons::main::SORT_DESC);
+    let face = egui::Button::image(image).min_size(ui.max_rect().size());
+    egui::containers::menu::MenuButton::from_button(face)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(u8)]
@@ -94,6 +115,8 @@ pub struct App {
     paths: Option<tcp_core::paths::Paths>,
     /// `miAboutClick` dialog is open.
     about: bool,
+    /// `TExitProxy` dialog: the list being edited.
+    exit_proxies: Option<Vec<tcp_core::settings::ExitProxySettings>>,
     /// `CheckOperationConfirmation` / `ShowMsg(mtQuestion)`: message, the command for
     /// "Yes" and the optional command for "No".
     confirm: Option<(String, AppCommand, Option<AppCommand>)>,
@@ -134,6 +157,7 @@ impl App {
 
     /// Also usable by offscreen egui harnesses. Does not create windows or GTK objects.
     pub fn with_context(ctx: &Context, demo: bool) -> Self {
+        crate::theme::install_style(ctx);
         let repaint = ctx.clone();
         let (sink, events) = event_channel(std::sync::Arc::new(move || repaint.request_repaint()));
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -163,6 +187,7 @@ impl App {
             paths: None,
             confirm: None,
             about: false,
+            exit_proxies: None,
             visible: true,
             exiting: false,
             startup: true,
@@ -387,41 +412,29 @@ impl App {
     }
 
     fn resize(&self, ctx: &Context) {
-        ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(if self.window.compact {
-            vec2(335.0, 100.0)
-        } else {
-            vec2(760.0, 560.0)
-        }));
-        ctx.send_viewport_cmd(ViewportCommand::InnerSize(if self.window.compact {
-            vec2(380.0, 112.0)
-        } else {
-            vec2(950.0, 680.0)
-        }));
+        let size = if self.window.compact { COMPACT_SIZE } else { FULL_SIZE };
+        ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(size));
+        ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
         if let Some([x, y]) = self.window.positions[usize::from(!self.window.compact)] {
             ctx.send_viewport_cmd(ViewportCommand::OuterPosition(egui::pos2(x, y)));
         }
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui) {
-        egui::Frame::central_panel(ui.style()).show(ui, |ui| {
+        egui::Frame::central_panel(ui.style()).inner_margin(0).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
             self.header(ui);
             if !self.window.compact {
-                ui.separator();
-                if let Some(notice) = &self.notice {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.colored_label(ui.visuals().warn_fg_color, notice);
-                    });
-                }
-                if self.demo.is_some() {
-                    ui.small(tr("gui.demo.banner", "DEMO · Synthetic data only. No Tor process or network connection is active."));
-                }
                 match self.views.panel {
                     Panel::Options => {
                         let views = &mut self.views;
-                        views.options.show(ui, &mut self.commands, &views.relays.countries.rows);
+                        if views.options.show(ui, &mut self.theme, &views.relays.countries.rows) {
+                            self.commands.push(AppCommand::ApplySettings(Box::new(views.options.applied.clone())));
+                        }
                     }
-                    Panel::Log => self.log_panel(ui),
+                    Panel::Log => {
+                        framed(ui, |ui| self.log_panel(ui));
+                    }
                     Panel::Status => {
                         let period = self.views.status.graph.period;
                         panels::status(ui, &mut self.views.status.graph, self.samples.make_contiguous(), &self.status, &self.views.options.applied);
@@ -431,13 +444,15 @@ impl App {
                     }
                     Panel::Circuits => {
                         let options = &self.views.options.applied.circuits;
-                        panels::circuits(ui, &mut self.views.circuits, options, &mut self.commands);
+                        framed(ui, |ui| panels::circuits(ui, &mut self.views.circuits, options, &mut self.commands));
                     }
                     Panel::Relays => {
                         let before = self.views.options.applied.clone();
                         let mut settings = before.clone();
                         let mut ask = None;
-                        crate::ui::relays::relays(ui, &mut self.views.relays, &mut settings, &mut ask, &mut self.commands);
+                        framed(ui, |ui| {
+                            crate::ui::relays::relays(ui, &mut self.views.relays, &mut settings, &mut ask, &mut self.commands);
+                        });
                         if settings != before {
                             self.store_ui(|s| *s = settings.clone(), false);
                         }
@@ -448,160 +463,242 @@ impl App {
                 }
             }
         });
+        self.exit_proxy_dialog(ui.ctx());
         self.confirm_dialog(ui.ctx());
+        self.notice_popup(ui.ctx());
         self.about_dialog(ui.ctx());
         self.dispatch(ui.ctx());
     }
 
+    /// `paButtons`: the controls stand at their Main.dfm places. The compact form cuts the
+    /// panel after the icon-only panel buttons.
     fn header(&mut self, ui: &mut egui::Ui) {
         use crate::icons::{self, button};
         let running = self.status.state == ConnectionState::Running;
-        ui.horizontal(|ui| {
-            // btnChangeCircuit: a split button (bsSplitButton) with the mnChangeCircuit menu.
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 1.0;
-                let caption = tr("103", "Change circuit").replace(['\r', '\n'], " ");
-                let change = egui::Button::image_and_text(icons::button(ui, button::CHANGE_CIRCUIT), caption)
-                    .wrap()
-                    .min_size(vec2(104.0, 44.0));
-                // A fixed width wraps the caption over two lines (WordWrap = True).
-                let layout = egui::Layout::left_to_right(egui::Align::Center);
-                let clicked = ui
-                    .allocate_ui_with_layout(vec2(104.0, 44.0), layout, |ui| ui.add_enabled(running, change).clicked())
-                    .inner;
-                if clicked {
-                    self.commands.push(AppCommand::ChangeCircuit);
-                }
-                let arrow = egui::Button::image(icons::main(ui, icons::main::SORT_DESC)).min_size(vec2(14.0, 44.0));
-                egui::containers::menu::MenuButton::from_button(arrow).ui(ui, |ui| self.circuit_menu(ui));
-            });
-            ui.vertical(|ui| {
-                let ip = if running { self.status.exit_ip.clone() } else { tr("109", "Not received") };
-                let country = if running { self.status.country.clone() } else { tr("110", "Not defined") };
-                ellipsis_label(ui, format!("{}: {ip}", tr("113", "IP address")));
-                ui.horizontal(|ui| {
-                    ellipsis_label(ui, format!("{}: {country}", tr("114", "Country")));
-                    // imExitFlag
-                    if running && let Some(flag) = icons::flag(ui.ctx(), &self.status.country_code) {
-                        ui.add(flag);
-                    }
-                });
-            });
-            if !self.window.compact {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.menu_image_button(icons::menu(ui, icons::menu::SETTINGS), |ui| {
-                        self.theme.menu(ui);
-                        ui.separator();
-                        let before = (self.window.stay_on_top, self.window.minimize_to_tray, self.window.minimize_on);
-                        if ui.checkbox(&mut self.window.stay_on_top, tr("145", "Stay on top")).changed() {
-                            ui.ctx().send_viewport_cmd(ViewportCommand::WindowLevel(if self.window.stay_on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal }));
-                        }
-                        ui.add_enabled_ui(self.tray_ready, |ui| {
-                            ui.checkbox(&mut self.window.minimize_to_tray, tr("610", "Minimize to tray"));
-                            egui::ComboBox::from_id_salt("minimize-on").selected_text(tr("141", "Minimize on event")).show_ui(ui, |ui| {
-                                for (mode, text) in [(MinimizeOn::None, "Disabled"), (MinimizeOn::All, "All events"), (MinimizeOn::Close, "Close window"), (MinimizeOn::Startup, "Startup")] {
-                                    ui.selectable_value(&mut self.window.minimize_on, mode, tr("142", text));
-                                }
-                            });
-                            if ui.button(tr("gui.hide", "Hide to tray")).clicked() { self.commands.push(AppCommand::ToggleVisible); ui.close(); }
-                        });
-                        if !self.tray_ready { ui.small(tr("gui.tray.unavailable", "Tray unavailable — minimizing and closing keep normal desktop behavior.")); }
-                        if before != (self.window.stay_on_top, self.window.minimize_to_tray, self.window.minimize_on) {
-                            self.store_window_settings();
-                        }
-                        ui.separator();
-                        if ui.button(tr("355", "About..")).clicked() {
-                            self.about = true;
-                            ui.close();
-                        }
-                        if ui.button(tr("319", "Exit")).clicked() { self.commands.push(AppCommand::Exit); }
-                    });
-                    let profile = if self.status.profile == "User" { tr("104", "Default") } else { self.status.profile.clone() };
-                    ellipsis_label(ui, format!("Tor {} · {profile}", self.status.version));
-                });
-            }
+        let compact = self.window.compact;
+        let mut page = Page::new(ui, if compact { COMPACT_SIZE } else { vec2(FULL_SIZE.x, 90.0) });
+
+        // btnChangeCircuit: a split button (bsSplitButton) with the mnChangeCircuit menu.
+        let caption = tr("103", "Change circuit").replace(['\r', '\n'], " ");
+        let clicked = page.at(Bounds::new(3, 3, 119 - ARROW_WIDTH, 48), running, |ui| {
+            let size = ui.max_rect().size();
+            let image = icons::button(ui, button::CHANGE_CIRCUIT);
+            ui.add_sized(size, egui::Button::image_and_text(image, caption).wrap()).clicked()
         });
-        if let ConnectionState::Connecting(percent) = self.status.state {
-            ui.add(
-                egui::ProgressBar::new(percent as f32 / 100.0)
-                    .text(format!("{} {percent}%", tr("101", "Starting…"))),
-            );
+        if clicked {
+            self.commands.push(AppCommand::ChangeCircuit);
         }
-        ui.horizontal_top(|ui| {
-            // btnSwitchTor: the image follows the state (ICON_BUTTONS 0/1/2).
-            let (id, caption, image) = match self.status.state {
-                ConnectionState::Stopped => ("100", "Start", button::START),
-                ConnectionState::Connecting(_) => ("102", "Stop", button::CONNECTING),
-                ConnectionState::Running => ("102", "Stop", button::STOP),
-            };
-            let switch = egui::Button::image_and_text(icons::button(ui, image), tr(id, caption))
-                .min_size(vec2(if self.window.compact { 92.0 } else { 119.0 }, 32.0));
-            if ui.add(switch).clicked() {
-                self.commands
-                    .push(if self.status.state == ConnectionState::Stopped {
-                        AppCommand::Start
-                    } else {
-                        AppCommand::Stop
-                    });
-            }
-            // Five panel buttons with their menu arrows, then sbStayOnTop and sbDecreaseForm.
-            let spacing = ui.spacing().item_spacing.x;
-            let tail = 2.0 * (32.0 + spacing);
-            let panel_width = ((ui.available_width() - tail) / 5.0 - spacing).clamp(90.0, 140.0);
-            for panel in Panel::ALL {
-                let image = icons::button(ui, panel.icon());
-                // A panel button and its menu arrow take exactly panel_width together.
-                let (face, size) = if self.window.compact {
-                    (egui::Button::image(image), vec2(32.0, 32.0))
-                } else {
-                    (
-                        egui::Button::image_and_text(image, panel.label()).selected(self.views.panel == panel),
-                        vec2(panel_width - ARROW_WIDTH - 1.0, 32.0),
-                    )
-                };
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 1.0;
-                    let response = ui.add_sized(size, face);
-                    if response.clicked() {
-                        self.commands.push(AppCommand::ShowPanel(panel));
-                    }
-                    response
-                        .on_hover_text(panel.label())
-                        .context_menu(|ui| self.panel_menu(ui, panel));
-                    if !self.window.compact {
-                        ui.scope(|ui| {
-                            ui.spacing_mut().button_padding.x = (ARROW_WIDTH - 16.0) / 2.0;
-                            let arrow = egui::Button::image(icons::main(ui, icons::main::SORT_DESC))
-                                .min_size(vec2(ARROW_WIDTH, 32.0));
-                            egui::containers::menu::MenuButton::from_button(arrow).ui(ui, |ui| self.panel_menu(ui, panel));
-                        });
-                    }
-                });
-            }
-            // sbStayOnTop and sbDecreaseForm: the compact page has neither, a panel button
-            // enlarges it.
-            if !self.window.compact {
-                let on_top = egui::Button::image(icons::button(ui, button::STAY_ON_TOP))
-                    .min_size(vec2(32.0, 32.0))
-                    .selected(self.window.stay_on_top);
-                if ui.add(on_top).on_hover_text(tr("145", "Stay on top")).clicked() {
-                    self.window.stay_on_top = !self.window.stay_on_top;
-                    ui.ctx().send_viewport_cmd(ViewportCommand::WindowLevel(if self.window.stay_on_top {
-                        WindowLevel::AlwaysOnTop
-                    } else {
-                        WindowLevel::Normal
-                    }));
-                    self.store_window_settings();
-                }
-                let decrease = egui::Button::image(icons::button(ui, button::DECREASE_FORM)).min_size(vec2(32.0, 32.0));
-                if ui.add(decrease).on_hover_text(tr("328", "Compact mode")).clicked() {
-                    self.window.compact = true;
-                    self.resize(ui.ctx());
-                }
-            }
+        page.at(Bounds::new(122 - ARROW_WIDTH, 3, ARROW_WIDTH, 48), true, |ui| {
+            arrow_button(ui).ui(ui, |ui| self.circuit_menu(ui));
         });
+
+        // btnSwitchTor: the image follows the state (ICON_BUTTONS 0/1/2).
+        let (caption, image) = match self.status.state {
+            ConnectionState::Stopped => (tr("100", "Start"), button::START),
+            ConnectionState::Connecting(percent) => (format!("{} {percent}%", tr("101", "Starting…")), button::CONNECTING),
+            ConnectionState::Running => (tr("102", "Stop"), button::STOP),
+        };
+        let clicked = page.at(Bounds::new(3, 53, 119, 35), true, |ui| {
+            let size = ui.max_rect().size();
+            let face = egui::Button::image_and_text(icons::button(ui, image), caption).truncate();
+            ui.add_sized(size, face).clicked()
+        });
+        if clicked {
+            let stopped = self.status.state == ConnectionState::Stopped;
+            self.commands.push(if stopped { AppCommand::Start } else { AppCommand::Stop });
+        }
+
+        // lbExitIp, lbExitCountry and imExitFlag.
+        let ip = if running { self.status.exit_ip.clone() } else { tr("109", "Not received") };
+        let country = if running { self.status.country.clone() } else { tr("110", "Not defined") };
+        let width = if compact { 205 } else { 355 };
+        page.at(Bounds::new(130, 9, width, 18), true, |ui| {
+            ellipsis_label(ui, format!("{}: {ip}", tr("113", "IP address")));
+        });
+        page.at(Bounds::new(130, 28, width, 18), true, |ui| {
+            ui.label(format!("{}:", tr("114", "Country")));
+            if running && let Some(flag) = icons::flag(ui.ctx(), &self.status.country_code) {
+                ui.add(flag);
+            }
+            ellipsis_label(ui, country);
+        });
+
+        for (i, panel) in Panel::ALL.into_iter().enumerate() {
+            let i = i as i16;
+            if compact {
+                let clicked = page.at(Bounds::new(124 + i * 42, 53, 40, 35), true, |ui| {
+                    let size = ui.max_rect().size();
+                    let response = ui
+                        .add_sized(size, egui::Button::image(icons::button(ui, panel.icon())))
+                        .on_hover_text(panel.label());
+                    response.context_menu(|ui| self.panel_menu(ui, panel));
+                    response.clicked()
+                });
+                if clicked {
+                    self.commands.push(AppCommand::ShowPanel(panel));
+                }
+                continue;
+            }
+            // A panel button and its menu arrow take the place of one TSpeedButton.
+            let left = 124 + i * 121;
+            let clicked = page.at(Bounds::new(left, 53, 119 - ARROW_WIDTH, 35), true, |ui| {
+                let size = ui.max_rect().size();
+                let face = egui::Button::image_and_text(icons::button(ui, panel.icon()), panel.label())
+                    .truncate()
+                    .selected(self.views.panel == panel);
+                let response = ui.add_sized(size, face);
+                response.context_menu(|ui| self.panel_menu(ui, panel));
+                response.clicked()
+            });
+            if clicked {
+                self.commands.push(AppCommand::ShowPanel(panel));
+            }
+            page.at(Bounds::new(left + 119 - ARROW_WIDTH, 53, ARROW_WIDTH, 35), true, |ui| {
+                arrow_button(ui).ui(ui, |ui| self.panel_menu(ui, panel));
+            });
+        }
+        if compact {
+            // The compact form has neither sbStayOnTop nor sbDecreaseForm: a panel button
+            // enlarges it.
+            return;
+        }
+
+        let clicked = page.at(Bounds::new(487, 3, 119, 48), true, |ui| {
+            let size = ui.max_rect().size();
+            ui.add_sized(size, egui::Button::new(tr("708", "Exit proxies")).wrap()).clicked()
+        });
+        if clicked {
+            self.exit_proxies = Some(self.views.options.applied.exit_proxies.clone());
+        }
+        // lbScanType and pbScanProgress; the demo banner takes their place.
+        let info = if self.demo.is_some() {
+            Some(tr("gui.demo.banner", "DEMO · Synthetic data only. No Tor process or network connection is active."))
+        } else {
+            self.views.relays.scan.clone()
+        };
+        if let Some(info) = info {
+            page.at(Bounds::new(612, 9, 148, 18), true, |ui| {
+                ellipsis_label(ui, info);
+            });
+        }
+        page.at(Bounds::new(764, 3, 33, 24), true, |ui| {
+            let face = egui::Button::image(icons::menu(ui, icons::menu::SETTINGS)).min_size(ui.max_rect().size());
+            egui::containers::menu::MenuButton::from_button(face).ui(ui, |ui| self.settings_menu(ui));
+        });
+        let on_top = page.at(Bounds::new(729, 53, 33, 35), true, |ui| {
+            let size = ui.max_rect().size();
+            let face = egui::Button::image(icons::button(ui, button::STAY_ON_TOP)).selected(self.window.stay_on_top);
+            ui.add_sized(size, face).on_hover_text(tr("145", "Stay on top")).clicked()
+        });
+        let decrease = page.at(Bounds::new(764, 53, 33, 35), true, |ui| {
+            let size = ui.max_rect().size();
+            let face = egui::Button::image(icons::button(ui, button::DECREASE_FORM));
+            ui.add_sized(size, face).on_hover_text(tr("328", "Compact mode")).clicked()
+        });
+        if on_top {
+            self.window.stay_on_top = !self.window.stay_on_top;
+            self.apply_stay_on_top(ui.ctx());
+            self.store_window_settings();
+        }
+        if decrease {
+            self.window.compact = true;
+            self.resize(ui.ctx());
+        }
     }
 
+    fn apply_stay_on_top(&self, ctx: &Context) {
+        let level = if self.window.stay_on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal };
+        ctx.send_viewport_cmd(ViewportCommand::WindowLevel(level));
+    }
+
+    /// Program settings that are not in the Options panel, and the items of the tray menu.
+    fn settings_menu(&mut self, ui: &mut egui::Ui) {
+        self.theme.menu(ui);
+        ui.separator();
+        let before = (self.window.stay_on_top, self.window.minimize_to_tray, self.window.minimize_on);
+        if ui.checkbox(&mut self.window.stay_on_top, tr("145", "Stay on top")).changed() {
+            self.apply_stay_on_top(ui.ctx());
+        }
+        ui.add_enabled_ui(self.tray_ready, |ui| {
+            ui.checkbox(&mut self.window.minimize_to_tray, tr("610", "Minimize to tray"));
+            egui::ComboBox::from_id_salt("minimize-on").selected_text(tr("141", "Minimize on event")).show_ui(ui, |ui| {
+                for (mode, text) in [(MinimizeOn::None, "Disabled"), (MinimizeOn::All, "All events"), (MinimizeOn::Close, "Close window"), (MinimizeOn::Startup, "Startup")] {
+                    ui.selectable_value(&mut self.window.minimize_on, mode, tr("142", text));
+                }
+            });
+            if ui.button(tr("gui.hide", "Hide to tray")).clicked() {
+                self.commands.push(AppCommand::ToggleVisible);
+                ui.close();
+            }
+        });
+        if !self.tray_ready {
+            ui.small(tr("gui.tray.unavailable", "Tray unavailable — minimizing and closing keep normal desktop behavior."));
+        }
+        if before != (self.window.stay_on_top, self.window.minimize_to_tray, self.window.minimize_on) {
+            self.store_window_settings();
+        }
+        ui.separator();
+        if ui.button(tr("355", "About..")).clicked() {
+            self.about = true;
+            ui.close();
+        }
+        if ui.button(tr("319", "Exit")).clicked() {
+            self.commands.push(AppCommand::Exit);
+        }
+    }
+
+    /// ExitProxyForm (`btnExitProxyClick`): edits a copy, "OK" applies it.
+    fn exit_proxy_dialog(&mut self, ctx: &Context) {
+        let Some(proxies) = &mut self.exit_proxies else { return };
+        let checks = &self.views.options.exit_checks;
+        let (mut check, mut save, mut close) = (false, false, false);
+        let modal = egui::Modal::new(egui::Id::unique("exit-proxies")).show(ctx, |ui| {
+            ui.strong(tr("708", "Exit proxies"));
+            ui.add_space(4.0);
+            check = crate::ui::options::special::exit_proxies(ui, proxies, checks);
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                save = ui.button("OK").clicked();
+                close = ui.button(tr("116", "Cancel")).clicked();
+            });
+        });
+        close |= modal.should_close();
+        // The check runs on the saved list.
+        if (check || save) && *proxies != self.views.options.applied.exit_proxies {
+            let proxies = proxies.clone();
+            self.store_ui(|s| s.exit_proxies = proxies.clone(), true);
+        }
+        if check {
+            self.commands.push(AppCommand::CheckExitProxies);
+        }
+        if save || close {
+            self.exit_proxies = None;
+        }
+    }
+
+    /// The last message stays above the panel until it is clicked.
+    fn notice_popup(&mut self, ctx: &Context) {
+        let Some(notice) = &self.notice else { return };
+        let area = egui::Area::new(egui::Id::unique("notice"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -36.0));
+        let clicked = area
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style())
+                    .show(ui, |ui| {
+                        ui.set_max_width(600.0);
+                        let text = egui::RichText::new(notice).color(ui.visuals().warn_fg_color);
+                        ui.add(egui::Label::new(text).wrap().selectable(false).sense(egui::Sense::click()))
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
+                    })
+                    .inner
+            })
+            .inner;
+        if clicked {
+            self.notice = None;
+        }
+    }
     /// `mnChangeCircuit`: cache operations, the network scanner, guard reset and the proxy
     /// used to check the exit address.
     fn circuit_menu(&mut self, ui: &mut egui::Ui) {
@@ -884,22 +981,25 @@ impl App {
         use tcp_core::settings::LogLevel;
         let before = self.views.options.applied.log.clone();
         let mut log = before.clone();
+        use crate::icons::main as icon;
         self.views.log.show_with(ui, |ui| {
-            ui.separator();
-            ui.checkbox(&mut log.use_lines_limit, tr("304", "Limit the number of lines"));
-            ui.add_enabled(log.use_lines_limit, egui::DragValue::new(&mut log.lines_limit).range(1024..=65536));
-            ui.checkbox(&mut log.safe_logging, tr("301", "Hide network addresses"));
-            ui.label(tr("302", "Level"));
+            // From the right: udLinesLimit, sbUseLinesLimit, sbSafeLogging, cbxLogLevel.
+            let limit = egui::DragValue::new(&mut log.lines_limit).range(1024..=65536);
+            ui.add_enabled(log.use_lines_limit, limit);
+            toggle(ui, icon::LINES_LIMIT, &mut log.use_lines_limit, &tr("304", "Limit the number of lines"));
+            toggle(ui, icon::SAFE_LOGGING, &mut log.safe_logging, &tr("301", "Hide network addresses"));
             let names: Vec<String> = tr("303", "Debug,Info,Notice,Warnings,Errors").split(',').map(str::to_owned).collect();
             let levels = [LogLevel::Debug, LogLevel::Info, LogLevel::Notice, LogLevel::Warn, LogLevel::Err];
             let index = levels.iter().position(|l| *l == log.log_level).unwrap_or(2);
             egui::ComboBox::from_id_salt("log-level")
+                .width(112.0)
                 .selected_text(names.get(index).cloned().unwrap_or_default())
                 .show_ui(ui, |ui| {
                     for (level, name) in levels.iter().zip(&names) {
                         ui.selectable_value(&mut log.log_level, *level, name);
                     }
                 });
+            ui.label(tr("302", "Level"));
         });
         log.auto_scroll = self.views.log.autoscroll;
         log.word_wrap = self.views.log.word_wrap;
@@ -1000,15 +1100,7 @@ impl App {
             Panel::Status => {
                 let graph = &mut self.views.status.graph;
                 let period = graph.period;
-                ui.menu_button(tr("589", "Period"), |ui| {
-                    for i in 0..crate::widgets::traffic::PLOT_INTERVALS.len() {
-                        ui.radio_value(&mut graph.period, i, crate::widgets::traffic::period_label(i));
-                    }
-                });
-                ui.menu_button(tr("590", "Show Graphs"), |ui| {
-                    ui.checkbox(&mut graph.download, tr("212", "Download"));
-                    ui.checkbox(&mut graph.upload, tr("213", "Upload"));
-                });
+                graph.menu(ui);
                 if graph.period != period {
                     self.store_traffic_period();
                 }

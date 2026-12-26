@@ -11,6 +11,7 @@ use crate::{
     },
 };
 
+use super::options::{page::Page, spec_types::Bounds};
 use super::{CircuitsViewState, GridView};
 
 pub(crate) fn columns(specs: &[(&str, &str, DataType, f32)]) -> Vec<GridColumn> {
@@ -114,34 +115,28 @@ fn hide_traffic(cols: &mut Vec<GridColumn>, show: bool, indexes: &[usize]) {
     }
 }
 
-/// A caption right-aligned in its grid column, as the Delphi `taRightJustify` labels.
-fn caption(ui: &mut Ui, text: String) {
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        ui.label(format!("{text}:"));
+/// A `taRightJustify` caption that ends at `right`, and its value beside it.
+fn value_row(page: &mut Page, right: i16, top: i16, width: i16, label: &str, value: &str) {
+    page.label(Bounds::new(right - 1, top, 1, 13), true, true, &format!("{label}:"));
+    page.at(Bounds::new(right + 3, top, width, 13), true, |ui| {
+        ui.add(egui::Label::new(value).truncate().selectable(true));
     });
 }
 
 /// `gbTraffic`/`gbMaxTraffic`/`gbSession`/`gbTotal`: a group box with two captioned values.
-fn counter_group(ui: &mut Ui, id: &str, title: String, rows: [(String, String); 2], hint: Option<String>) {
-    let response = ui
-        .group(|ui| {
-            ui.set_width(150.0);
-            ui.strong(title);
-            egui::Grid::new(("status-counter", id)).num_columns(2).spacing([4.0, 2.0]).show(ui, |ui| {
-                for (label, value) in rows {
-                    caption(ui, label);
-                    ui.label(value);
-                    ui.end_row();
-                }
-            });
-        })
-        .response;
+fn counter_group(page: &mut Page, top: i16, title: &str, rows: [(&str, String); 2], hint: Option<&str>) {
+    let place = Bounds::new(12, top, 161, 57);
+    page.group(place, title);
     if let Some(hint) = hint {
-        response.on_hover_text(hint);
+        page.at(place, true, |ui| ui.response().on_hover_text(hint));
+    }
+    for (i, (label, value)) in rows.into_iter().enumerate() {
+        value_row(page, 107, top + 16 + 16 * i as i16, 62, label, &value);
     }
 }
 
-/// `paStatus`: traffic counters, the speed graph, `gbInfo` and `gbServerInfo`.
+/// `paStatus`: traffic counters, the speed graph, `gbInfo` and `gbServerInfo` at their
+/// Main.dfm places; a wider window widens the graph and the lower boxes.
 pub fn status(
     ui: &mut Ui,
     graph: &mut TrafficGraph,
@@ -152,70 +147,46 @@ pub fn status(
     use crate::widgets::traffic::speed;
     let (download, upload) = (tr("212", "Download"), tr("213", "Upload"));
     let (received, sent) = (tr("214", "Received"), tr("215", "Sent"));
-    ui.horizontal_top(|ui| {
-        ui.vertical(|ui| {
-            let last = samples.last().copied().unwrap_or_default();
-            counter_group(
-                ui,
-                "speed",
-                tr("211", "Speed"),
-                [(download.clone(), speed(last.down.into())), (upload.clone(), speed(last.up.into()))],
-                None,
-            );
-            // MaxDLSpeed/MaxULSpeed over the kept samples.
-            let max_down = samples.iter().map(|s| s.down).max().unwrap_or(0);
-            let max_up = samples.iter().map(|s| s.up).max().unwrap_or(0);
-            counter_group(
-                ui,
-                "max",
-                tr("175", "Maximum"),
-                [(download, speed(max_down.into())), (upload, speed(max_up.into()))],
-                None,
-            );
-            counter_group(
-                ui,
-                "session",
-                tr("229", "Total per session"),
-                [(received.clone(), bytes(status.received)), (sent.clone(), bytes(status.sent))],
-                None,
-            );
-            // miEnableTotalsCounter off: ∞ and no hint; on: the start date as the hint.
-            let infinity = tcp_core::consts::INFINITY_CHAR.to_string();
-            let (total_down, total_up, hint) = match status.totals {
-                Some(t) => {
-                    let since = (t.since > 0)
-                        .then(|| chrono::DateTime::from_timestamp(t.since, 0))
-                        .flatten()
-                        .map(|d| d.with_timezone(&chrono::Local).format("%d.%m.%Y %H:%M:%S").to_string())
-                        .map(|date| tr("402", "Accounting start: %s").replace("%s", &date));
-                    (bytes(t.received), bytes(t.sent), since)
-                }
-                None => (infinity.clone(), infinity, None),
-            };
-            counter_group(
-                ui,
-                "total",
-                tr("403", "Total for all time"),
-                [(received, total_down), (sent, total_up)],
-                hint,
-            );
-        });
-        ui.vertical(|ui| {
-            ui.set_width(ui.available_width());
-            ui.strong(tr("220", "Speed graph"));
-            graph.show(ui, samples);
-        });
-    });
-    ui.add_space(4.0);
-    status_info(ui, status, settings);
+    let size = ui.available_size().max(egui::vec2(793.0, 508.0));
+    let width = size.x as i16 - 23;
+    let page = &mut Page::new(ui, size);
+
+    let last = samples.last().copied().unwrap_or_default();
+    let rows = [(&*download, speed(last.down.into())), (&*upload, speed(last.up.into()))];
+    counter_group(page, 6, &tr("211", "Speed"), rows, None);
+    let max_down = samples.iter().map(|s| s.down).max().unwrap_or(0);
+    let max_up = samples.iter().map(|s| s.up).max().unwrap_or(0);
+    let rows = [(&*download, speed(max_down.into())), (&*upload, speed(max_up.into()))];
+    counter_group(page, 66, &tr("175", "Maximum"), rows, None);
+    let rows = [(&*received, bytes(status.received)), (&*sent, bytes(status.sent))];
+    counter_group(page, 126, &tr("229", "Total per session"), rows, None);
+    // miEnableTotalsCounter off: ∞ and no hint; on: the start date as the hint.
+    let infinity = tcp_core::consts::INFINITY_CHAR.to_string();
+    let (total_down, total_up, hint) = match status.totals {
+        Some(t) => {
+            let since = (t.since > 0)
+                .then(|| chrono::DateTime::from_timestamp(t.since, 0))
+                .flatten()
+                .map(|d| d.with_timezone(&chrono::Local).format("%d.%m.%Y %H:%M:%S").to_string())
+                .map(|date| tr("402", "Accounting start: %s").replace("%s", &date));
+            (bytes(t.received), bytes(t.sent), since)
+        }
+        None => (infinity.clone(), infinity, None),
+    };
+    let rows = [(&*received, total_down), (&*sent, total_up)];
+    counter_group(page, 187, &tr("403", "Total for all time"), rows, hint.as_deref());
+
+    page.group(Bounds::new(182, 6, width - 170, 238), &tr("220", "Speed graph"));
+    page.area(Bounds::new(184, 21, width - 174, 221), true, |ui| graph.show(ui, samples));
+
+    status_info(page, width, status, settings);
     if let Some(server) = &status.server {
-        ui.add_space(4.0);
-        server_info(ui, server);
+        server_info(page, width, server);
     }
 }
 
 /// `gbInfo`: two columns of right-aligned captions, as in Main.dfm.
-fn status_info(ui: &mut Ui, status: &ClientStatus, settings: &tcp_core::settings::Settings) {
+fn status_info(page: &mut Page, width: i16, status: &ClientStatus, settings: &tcp_core::settings::Settings) {
     let or_disabled = |s: &str| if s.is_empty() { tr("226", "Disabled") } else { s.to_owned() };
     let version = if status.version.is_empty() { tr("110", "Not defined") } else { status.version.clone() };
     let profile = if status.profile == "User" { tr("104", "Default") } else { status.profile.clone() };
@@ -235,77 +206,51 @@ fn status_info(ui: &mut Ui, status: &ClientStatus, settings: &tcp_core::settings
     } else {
         tr("226", "Disabled")
     };
-    let mut rows = vec![
-        [(tr("223", "Client version"), version), (tr("225", "SOCKS proxy"), or_disabled(&status.socks))],
-        [(tr("224", "Profile"), profile), (tr("593", "HTTP proxy"), or_disabled(&status.http))],
-        [(tr("599", "Filter mode"), filter_mode), (tr("444", "Network scanner"), scanner)],
-    ];
+    const TOP: i16 = 247;
+    page.group(Bounds::new(12, TOP, width, 70), &tr("222", "Information"));
+    value_row(page, 112, TOP + 16, 190, &tr("223", "Client version"), &version);
+    value_row(page, 112, TOP + 32, 190, &tr("224", "Profile"), &profile);
+    value_row(page, 112, TOP + 48, 190, &tr("599", "Filter mode"), &filter_mode);
+    value_row(page, 419, TOP + 16, 150, &tr("225", "SOCKS proxy"), &or_disabled(&status.socks));
+    value_row(page, 419, TOP + 32, 150, &tr("593", "HTTP proxy"), &or_disabled(&status.http));
+    value_row(page, 419, TOP + 48, 150, &tr("444", "Network scanner"), &scanner);
     if settings.network.use_exit_chain {
-        rows.push([(tr("709", "Exit chain"), or_disabled(&status.exit_chain)), (String::new(), String::new())]);
+        // Not in Main.dfm: the local port of the exit proxy chain.
+        value_row(page, 640, TOP + 16, 130, &tr("709", "Exit chain"), &or_disabled(&status.exit_chain));
     }
-    ui.group(|ui| {
-        ui.set_width(ui.available_width() - 16.0);
-        ui.strong(tr("222", "Information"));
-        egui::Grid::new("client-info").num_columns(4).spacing([6.0, 4.0]).show(ui, |ui| {
-            for row in rows {
-                for (column, (label, value)) in row.into_iter().enumerate() {
-                    if label.is_empty() {
-                        ui.label("");
-                    } else {
-                        caption(ui, label);
-                    }
-                    // The first value column keeps the second one apart, as lbClientVersion does.
-                    ui.horizontal(|ui| {
-                        if column == 0 {
-                            ui.set_min_width(180.0);
-                        }
-                        ui.label(value);
-                    });
-                }
-                ui.end_row();
-            }
-        });
-    });
 }
 
 /// `gbServerInfo`, shown in relay and bridge modes.
-fn server_info(ui: &mut Ui, server: &crate::view_model::ServerInfo) {
+fn server_info(page: &mut Page, width: i16, server: &crate::view_model::ServerInfo) {
+    const TOP: i16 = 320;
+    page.group(Bounds::new(12, TOP, width, 177), &tr("121", "Server"));
     let none = tr("260", "Not defined");
-    let or_none = |s: &str| if s.is_empty() { none.clone() } else { s.to_owned() };
-    ui.group(|ui| {
-        ui.set_width(ui.available_width() - 16.0);
-        ui.strong(tr("121", "Server"));
-        egui::Grid::new("server-info").num_columns(2).spacing([6.0, 4.0]).show(ui, |ui| {
-            caption(ui, tr("gui.server.address", "Server address"));
-            ui.label(or_none(&server.address));
-            ui.end_row();
-            caption(ui, tr("gui.server.fingerprint", "Fingerprint"));
-            ui.horizontal(|ui| {
-                ui.label(or_none(&server.fingerprint));
-                if !server.fingerprint.is_empty() && crate::icons::menu_button(ui, crate::icons::menu::COPY).clicked() {
-                    ui.ctx().copy_text(server.fingerprint.clone());
+    let rows = [
+        (tr("gui.server.address", "Server address"), &server.address, false),
+        (tr("gui.server.fingerprint", "Fingerprint"), &server.fingerprint, true),
+        (tr("gui.server.bridge", "Bridge"), &server.bridge_line, true),
+        ("UPnP".to_owned(), &server.upnp, false),
+    ];
+    let mut top = TOP + 16;
+    for (i, (label, value, copy)) in rows.into_iter().enumerate() {
+        // The bridge line and UPnP are shown only when they are known.
+        if value.is_empty() && i > 1 {
+            continue;
+        }
+        let copy = copy && !value.is_empty();
+        let text = if value.is_empty() { &none } else { value };
+        value_row(page, 112, top, width - 112 - if copy { 32 } else { 8 }, &label, text);
+        if copy {
+            page.at(Bounds::new(width - 18, top - 3, 24, 19), true, |ui| {
+                let button = crate::icons::menu_button(ui, crate::icons::menu::COPY);
+                if button.on_hover_text(tr("228", "Copy")).clicked() {
+                    ui.ctx().copy_text(value.clone());
                 }
             });
-            ui.end_row();
-            if !server.bridge_line.is_empty() {
-                caption(ui, tr("gui.server.bridge", "Bridge"));
-                ui.horizontal(|ui| {
-                    ui.add(egui::Label::new(&server.bridge_line).truncate());
-                    if crate::icons::menu_button(ui, crate::icons::menu::COPY).clicked() {
-                        ui.ctx().copy_text(server.bridge_line.clone());
-                    }
-                });
-                ui.end_row();
-            }
-            if !server.upnp.is_empty() {
-                caption(ui, "UPnP".to_owned());
-                ui.label(&server.upnp);
-                ui.end_row();
-            }
-        });
-    });
+        }
+        top += 20;
+    }
 }
-
 /// Shows the selected circuit's details (Delphi `sgCircuitsSelectCell` → `ShowCircuitInfo`).
 fn sync_selected_circuit(state: &mut CircuitsViewState) {
     let selected = state
@@ -361,71 +306,64 @@ pub fn circuits(
             ui.label(format!("{}: {created}", tr("221", "Created")));
         });
     });
-    let height = ui.available_height();
-    let width = ui.available_width();
-    ui.horizontal_top(|ui| {
-        ui.allocate_ui(egui::vec2(width * 0.29, height), |ui| {
-            let mut cols = columns(&[
-                ("gui.col.id", "ID", Integer, 40.0),
-                ("gui.col.purpose", "Purpose", Text, 120.0),
-                ("212", "↓ DL", Size, 75.0),
-                ("213", "↑ UL", Size, 75.0),
-                ("528", "Streams", Integer, 55.0),
-            ]);
-            hide_traffic(&mut cols, options.show_circuits_traffic, &[2, 3]);
-            grid(ui, "circuits", &mut state.circuits, &cols, commands, GridMenu::Circuits);
-        });
-        ui.separator();
-        ui.vertical(|ui| {
-            ui.set_width((width * 0.68).max(100.0));
-            ui.allocate_ui(egui::vec2(ui.available_width(), height * 0.3), |ui| {
-                grid(
-                    ui,
-                    "circuit-path",
-                    &mut state.path,
-                    &super::relays::relay_columns()
-                        .into_iter()
-                        .enumerate()
-                        .filter_map(|(i, c)| matches!(i, 0 | 1 | 2 | 3 | 6).then_some(c))
-                        .collect::<Vec<_>>(),
-                    commands,
-                    GridMenu::Relays,
-                );
-            });
-            ui.add_space(6.0);
-            let streams_height = if options.show_streams_info { 0.38 } else { 0.64 };
-            ui.allocate_ui(egui::vec2(ui.available_width(), height * streams_height), |ui| {
-                let mut cols = columns(&[
-                    ("330", "Target address", Text, 250.0),
-                    ("327", "Circuit", Integer, 60.0),
-                    ("212", "↓ DL", Size, 80.0),
-                    ("213", "↑ UL", Size, 80.0),
-                ]);
-                hide_traffic(&mut cols, options.show_streams_traffic, &[2, 3]);
-                grid(ui, "streams", &mut state.streams, &cols, commands, GridMenu::Streams);
-            });
-            if !options.show_streams_info {
-                return;
-            }
-            ui.add_space(6.0);
-            ui.allocate_ui(egui::vec2(ui.available_width(), height * 0.24), |ui| {
-                let mut cols = columns(&[
-                    ("544", "Source", Text, 130.0),
-                    ("545", "Destination", Text, 150.0),
-                    ("151", "Type", Text, 90.0),
-                    ("212", "↓ DL", Size, 80.0),
-                    ("213", "↑ UL", Size, 80.0),
-                ]);
-                hide_traffic(&mut cols, options.show_streams_traffic, &[3, 4]);
-                grid(
-                    ui,
-                    "stream-info",
-                    &mut state.details,
-                    &cols,
-                    commands,
-                    GridMenu::Plain,
-                );
-            });
-        });
-    });
+    // Main.dfm: sgCircuits is 220 px wide; sgCircuitInfo, sgStreams and sgStreamsInfo take
+    // 108, 209 and 125 px of the 464 px beside it.
+    const GAP: f32 = 10.0;
+    use crate::icons::main as icon;
+    let size = ui.available_size().max(egui::vec2(400.0, 200.0));
+    let (area, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let left = (size.x * 0.28).clamp(224.0, 330.0);
+    let mut place = |ui: &mut Ui, rect: egui::Rect, id: &str, view: &mut GridView, cols: &[GridColumn], menu| {
+        let mut ui = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(rect));
+        grid(&mut ui, id, view, cols, commands, menu);
+    };
+    let mut cols = columns(&[
+        ("gui.col.id", "ID", Integer, 26.0),
+        ("gui.col.purpose", "Purpose", Text, left - 193.0),
+    ]);
+    cols.extend([
+        GridColumn::new(tr("212", "Download"), Size, 48.0).icon(icon::BYTES_READ),
+        GridColumn::new(tr("213", "Upload"), Size, 48.0).icon(icon::BYTES_WRITTEN),
+        GridColumn::new(tr("528", "Connections"), Integer, 35.0).icon(icon::MIDDLE),
+    ]);
+    if !options.show_circuits_traffic {
+        cols[1].width += 108.0;
+    }
+    hide_traffic(&mut cols, options.show_circuits_traffic, &[2, 3]);
+    let (circuits, rest) = area.split_left_right_at_x(area.left() + left);
+    place(ui, circuits, "circuits", &mut state.circuits, &cols, GridMenu::Circuits);
+
+    let rest = rest.with_min_x(rest.left() + GAP);
+    let (path, rest) = rest.split_top_bottom_at_y(rest.top() + rest.height() * 0.24);
+    let cols: Vec<_> = super::relays::relay_columns()
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, c)| matches!(i, 0 | 1 | 2 | 3 | 6).then_some(c))
+        .collect();
+    place(ui, path, "circuit-path", &mut state.path, &cols, GridMenu::Relays);
+
+    let rest = rest.with_min_y(rest.top() + GAP);
+    let info_height = if options.show_streams_info { rest.height() * 0.37 } else { -GAP };
+    let (streams, info) = rest.split_top_bottom_at_y(rest.bottom() - info_height - GAP);
+    let mut cols = columns(&[
+        ("330", "Target address", Text, rest.width() - 210.0),
+        ("327", "Circuit", Integer, 50.0),
+        ("212", "↓ DL", Size, 55.0),
+        ("213", "↑ UL", Size, 55.0),
+    ]);
+    hide_traffic(&mut cols, options.show_streams_traffic, &[2, 3]);
+    place(ui, streams, "streams", &mut state.streams, &cols, GridMenu::Streams);
+    if !options.show_streams_info {
+        return;
+    }
+    let mut cols = columns(&[
+        ("544", "Source", Text, 143.0),
+        ("545", "Destination", Text, 143.0),
+        ("151", "Type", Text, rest.width() - 450.0),
+        ("212", "↓ DL", Size, 55.0),
+        ("213", "↑ UL", Size, 55.0),
+    ]);
+    hide_traffic(&mut cols, options.show_streams_traffic, &[3, 4]);
+    let info = info.with_min_y(info.top() + GAP);
+    place(ui, info, "stream-info", &mut state.details, &cols, GridMenu::Plain);
 }

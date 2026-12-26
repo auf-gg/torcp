@@ -43,15 +43,24 @@ pub mod main {
     pub const BYTES_READ: usize = 15;
     pub const BYTES_WRITTEN: usize = 16;
     pub const HS_STATE: usize = 17;
+    pub const READ_ONLY: usize = 11;
+    pub const PASSWORD: usize = 21;
+    pub const WORD_WRAP: usize = 22;
+    pub const AUTO_SCROLL: usize = 23;
+    pub const SAFE_LOGGING: usize = 24;
+    pub const LINES_LIMIT: usize = 25;
 }
 
 /// `lsMenus` (16×16): popup menu items.
 pub mod menu {
     pub const SETTINGS: usize = 11;
     pub const COPY: usize = 12;
+    pub const SAVE: usize = 14;
     pub const DELETE: usize = 17;
+    pub const RESET: usize = 18;
     pub const INSERT: usize = 19;
     pub const OPEN_IN_BROWSER: usize = 25;
+    pub const NODES: usize = 31;
     pub const OPEN_FOLDER: usize = 39;
 }
 

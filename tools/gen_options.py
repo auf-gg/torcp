@@ -26,11 +26,13 @@ def parse_dfm(text):
             depth = len(m.group(1)) // 2
             stack = stack[:depth]
             current = {"name": m.group(2), "type": m.group(3), "parents": [s["name"] for s in stack],
-                       "left": 0, "top": 0, "width": 0, "abs_top": 0}
+                       "left": 0, "top": 0, "width": 0, "height": 13, "right": False}
             controls[current["name"]] = current
             stack.append(current)
             continue
-        m = re.match(r"^\s*(Left|Top|Width) = (-?\d+)", line)
+        if re.match(r"^\s*Alignment = taRightJustify", line) and stack:
+            stack[-1]["right"] = True
+        m = re.match(r"^\s*(Left|Top|Width|Height) = (-?\d+)", line)
         if m and stack:
             stack[-1][m.group(1).lower()] = int(m.group(2))
         if re.match(r"^\s*end$", line) and stack:
@@ -39,7 +41,7 @@ def parse_dfm(text):
         top = c["top"]
         left = c["left"]
         for p in c["parents"]:
-            if p in controls and not p.startswith(("ts", "pg")):
+            if controls[p]["type"] == "TGroupBox":
                 top += controls[p]["top"]
                 left += controls[p]["left"]
         c["abs_top"], c["abs_left"] = top, left
@@ -65,20 +67,46 @@ UNITS = {"Seconds": "Seconds", "Miliseconds": "Milliseconds", "Hours": "Hours", 
 SPEED_UNITS = {"1": "KiBps", "2": "KiBps", "4": "KiBps", "3": "MiBps", "5": "MiBps"}
 
 
-def find_unit(controls, control):
-    """The unit label right of a TUpDown on the same row, as Main.dfm places it."""
+def unit_of(name):
+    """The unit a label such as lbSeconds1 shows, or None for any other label."""
+    m = UNIT_LABEL.match(name)
+    if not m:
+        return None
+    kind, number = m.groups()
+    return SPEED_UNITS.get(number, "KiBps") if kind == "Speed" else UNITS[kind]
+
+
+def bounds(c):
+    return c["abs_left"], c["abs_top"], c["width"], c["height"]
+
+
+def field_bounds(controls, control):
+    """The place of a field; a number is a TEdit with its TUpDown on the right."""
     c = controls[control]
-    if c["type"] != "TUpDown":
-        return "None"
-    right = c["left"] + c["width"]
-    for name, other in controls.items():
-        m = UNIT_LABEL.match(name)
-        if not m or other["type"] != "TLabel" or other["parents"] != c["parents"]:
+    edit = controls.get("ed" + control[2:]) if c["type"] == "TUpDown" else None
+    if not edit:
+        return bounds(c)
+    return edit["abs_left"], edit["abs_top"], c["abs_left"] + c["width"] - edit["abs_left"], edit["height"]
+
+
+def label_field(label, controls, placed):
+    """The settings path of the field a label belongs to: the next one on its row, or the one
+    right before a unit. Empty when the label stands alone."""
+    best = None
+    for path, control, (left, top, width, height) in placed:
+        if controls[control]["parents"] != label["parents"] or controls[control]["type"] == "TCheckBox":
             continue
-        if abs(other["top"] - (c["top"] + 3)) <= 6 and 0 <= other["left"] - right <= 12:
-            kind, number = m.groups()
-            return SPEED_UNITS.get(number, "KiBps") if kind == "Speed" else UNITS[kind]
-    return "None"
+        if abs(top + height / 2 - label["abs_top"] - 6.5) > 7:
+            continue
+        gap = (label["abs_left"] - left - width if unit_of(label["name"])
+               else left - label["abs_left"] - label["width"])
+        if 0 <= gap <= 12 and (best is None or gap < best[0]):
+            best = (gap, path)
+    return best[1] if best else ""
+
+
+def rust_bounds(b):
+    return "Bounds::new(%d, %d, %d, %d)" % tuple(b)
 
 
 def parse_map(text):
@@ -114,7 +142,7 @@ def main():
 
     entries = []
     for path, ty, rng, control in rows:
-        control = control or MEMO_CONTROLS.get(path)
+        control = control or EXTRA_CONTROLS.get(path)
         if control and control not in controls:
             # Case-insensitive match (SETTINGS_MAP keeps Delphi's identifier spelling).
             control = next((n for n in controls if n.lower() == control.lower()), control)
@@ -125,7 +153,8 @@ def main():
         if tab is None:
             continue
         group = next((p for p in reversed(c["parents"]) if p.startswith("gb")), "")
-        group_id = captions.get(group, "")
+        group_left = controls[group]["abs_left"] if group else 0
+        group_top = controls[group]["abs_top"] if group else 0
         base = re.sub(r"^(ud|ed|cbx|cb|me|sb|rb)", "", control)
         label_id = OVERRIDES.get(control) or captions.get(control, "")
         if control in OVERRIDES:
@@ -162,50 +191,85 @@ def main():
             list_id = lists.get(control, "")
             kind = "Kind::Choice { list_id: %s, choices: &[%s] }" % (
                 rust_str(list_id), ", ".join(rust_str(x) for x in choices))
-        unit = find_unit(controls, control)
         hint_id = hints.get(control) or hints.get("ed" + base, "")
-        entries.append((TABS_ORDER.index(tab), c["abs_top"], c["abs_left"], tab, group, group_id,
-                        path, kind, label_id, control, unit, hint_id))
+        entries.append((TABS_ORDER.index(tab), group_left, group_top, c["abs_top"], c["abs_left"], tab,
+                        path, kind, label_id, control, field_bounds(controls, control), hint_id))
 
-    entries.sort(key=lambda e: (e[0], e[1], e[2]))
+    # The order is the keyboard focus order: group by group, then row by row.
+    entries.sort(key=lambda e: e[:5])
     out = ["// @generated by tools/gen_options.py from Main.dfm, Languages.pas and docs/SETTINGS_MAP.md.",
            "// Do not edit by hand.", "", "use super::spec_types::*;", "",
            "pub const FIELDS: &[Field] = &["]
-    for _, top, left, tab, group, group_id, path, kind, label_id, control, unit, hint_id in entries:
+    for *_, tab, path, kind, label_id, control, place, hint_id in entries:
         out.append(
-            f"    Field {{ tab: Tab::{tab}, group: {rust_str(group)}, group_id: {rust_str(group_id)}, "
-            f"path: {rust_str(path)}, kind: {kind}, label_id: {rust_str(label_id)}, control: {rust_str(control)}, "
-            f"unit: Unit::{unit}, hint_id: {rust_str(hint_id)} }},")
-    out.append("];")
+            f"    Field {{ tab: Tab::{tab}, path: {rust_str(path)}, kind: {kind}, label_id: {rust_str(label_id)}, "
+            f"control: {rust_str(control)}, bounds: {rust_bounds(place)}, hint_id: {rust_str(hint_id)} }},")
+    out += ["];", "", "pub const GROUPS: &[Group] = &["]
+
+    tab_of = lambda c: next((TABS[p] for p in c["parents"] if p in TABS), None)
+    placed = [(e[6], e[9], e[10]) for e in entries]
+    used = {control for _, control, _ in placed}
+    used |= {"ed" + control[2:] for control in used if control.startswith("ud")}
+    labels, places = [], []
+    for name, c in controls.items():
+        tab = tab_of(c)
+        if tab is None or name in used:
+            continue
+        if c["type"] == "TGroupBox":
+            out.append(f"    Group {{ tab: Tab::{tab}, title_id: {rust_str(captions.get(name, ''))}, "
+                       f"bounds: {rust_bounds(bounds(c))} }},")
+            continue
+        unit = unit_of(name)
+        if c["type"] == "TLabel" and name not in SPECIAL_LABELS and (unit or name in captions):
+            text = f"Text::Unit(Unit::{unit})" if unit else f"Text::Id({rust_str(captions[name])})"
+            labels.append(
+                f"    Label {{ tab: Tab::{tab}, text: {text}, right: {str(c['right']).lower()}, "
+                f"field: {rust_str(label_field(c, controls, placed))}, bounds: {rust_bounds(bounds(c))} }},")
+        elif not (name.startswith("ed") and "ud" + name[2:] in controls):
+            place = field_bounds(controls, name)
+            places.append(f"    pub const {const_name(name)}: Bounds = {rust_bounds(place)};")
+    out += ["];", "", "pub const LABELS: &[Label] = &[", *labels, "];", "",
+            "/// Controls that are not a plain field: lists, grids, buttons and counters.",
+            "#[allow(dead_code)]", "pub mod place {", "    use super::Bounds;", "", *places, "}"]
     dest = ROOT / "crates" / "tcp-gui" / "src" / "ui" / "options" / "spec.rs"
     dest.write_text("\n".join(out) + "\n", encoding="utf-8")
-    print(f"{len(entries)} fields -> {dest}")
+    print(f"{len(entries)} fields, {len(labels)} labels -> {dest}")
 
+
+def const_name(name):
+    """sgHsPorts -> SG_HS_PORTS."""
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).upper()
+
+
+# Labels whose caption depends on the state; the page draws them itself.
+SPECIAL_LABELS = {"lbCreateProfile", "lbTotalMyFamily", "lbTotalHosts", "lbTotalNodesList"}
 
 # Controls whose label cannot be derived from Languages.pas: Delphi string IDs where one
-# fits, otherwise port-only `gui.*` IDs (Russian texts live in tcp-gui's i18n shim).
+# fits, "=" and the text for a caption Main.dfm does not translate, otherwise port-only `gui.*` IDs (Russian texts live in tcp-gui's i18n shim).
 OVERRIDES = {
     "cbxAuthMethod": "128",
-    "cbUseSOCKS": "225",
+    "cbUseSOCKS": "=SOCKS",
     "cbxSOCKSHost": "gui.host",
     "udSOCKSPort": "153",
-    "cbUseHTTPTunnel": "593",
+    "cbUseHTTPTunnel": "=HTTP",
     "cbxHTTPTunnelHost": "gui.host",
     "udHTTPTunnelPort": "153",
     "cbxExitChainHost": "gui.host",
     "udExitChainPort": "153",
     "cbxBridgesList": "gui.bridges.list",
     "cbxExitPolicyType": "170",
-    "udAutoSelEntryCount": "gui.entry",
-    "udAutoSelMiddleCount": "gui.middle",
-    "udAutoSelExitCount": "gui.exit",
-    "udAutoSelFallbackDirCount": "gui.fallback_dirs",
+    "udAutoSelEntryCount": "288",
+    "udAutoSelMiddleCount": "289",
+    "udAutoSelExitCount": "290",
+    "udAutoSelFallbackDirCount": "652",
     "sbAutoSelUniqueByNodeType": "gui.unique_by_type",
     "sbBridgesFileReadOnly": "696",
 }
 
-# Memo settings that SETTINGS_MAP lists without a control (stored as list values).
-MEMO_CONTROLS = {
+# Settings that SETTINGS_MAP lists without a control.
+EXTRA_CONTROLS = {
+    "main.control_password": "edControlPassword",
+    "network.bridges_file_name": "edBridgesFile",
     "lists.track_host_exits": "meTrackHostExits",
     "server.custom_exit_policy": "meExitPolicy",
     "server.my_family": "meMyFamily",

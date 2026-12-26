@@ -1,18 +1,20 @@
 //! Main.dfm `pcOptions` (tabs General, Network, Filter, Server, Hidden services, Lists,
 //! Other) and `EnableOptionButtons`/`btnApplyOptionsClick`/`btnCancelOptionsClick`.
 //!
-//! Plain fields are rendered generically from the generated [`spec::FIELDS`] table
-//! (tab, group box, kind, range, Delphi string IDs). Collections and the country
-//! filter grid have dedicated editors in [`special`].
+//! Every tab is one page with the controls at their Main.dfm places. Plain fields, labels and
+//! group boxes are rendered from the generated tables of [`spec`] (place, kind, range, Delphi
+//! string IDs). Collections and the country filter grid have editors in [`special`].
 
 mod layout;
+pub(crate) mod page;
 mod spec;
-mod spec_types;
+pub(crate) mod spec_types;
 pub(crate) mod special;
 
 use tcp_core::settings::Settings;
 
-use crate::{i18n_shim::tr, view_model::AppCommand};
+use crate::{i18n_shim::tr, theme::Theme};
+use page::Page;
 
 pub use spec_types::{Field, Kind, Tab};
 
@@ -24,9 +26,9 @@ pub struct OptionsViewState {
     pub applied: Settings,
     #[serde(skip)]
     pub draft: Settings,
-    /// Set by the runtime when tor applied/rejected settings (shown under the buttons).
+    /// `btnCreateProfileClick` input box: the name and the error of the last attempt.
     #[serde(skip)]
-    pub message: Option<String>,
+    pub new_profile: Option<(String, Option<String>)>,
     /// Exit proxy check results by `host:port:user`.
     #[serde(skip)]
     pub exit_checks: std::collections::HashMap<String, String>,
@@ -43,55 +45,73 @@ impl OptionsViewState {
     }
 
     /// `countries`: the `GridKind::Countries` rows, the relay totals of the filter tab.
-    pub fn show(&mut self, ui: &mut egui::Ui, commands: &mut Vec<AppCommand>, countries: &[crate::widgets::grid::GridRow]) {
+    /// True when "Apply" was clicked.
+    pub fn show(&mut self, ui: &mut egui::Ui, theme: &mut Theme, countries: &[crate::widgets::grid::GridRow]) -> bool {
+        use crate::icons::main as icon;
         let tabs = [
-            (Tab::General, tr("118", "General")),
-            (Tab::Network, tr("119", "Network")),
-            (Tab::Filter, tr("120", "Filter")),
-            (Tab::Server, tr("121", "Server")),
-            (Tab::HiddenServices, tr("122", "Hidden services")),
-            (Tab::Lists, tr("546", "Lists")),
-            (Tab::Other, tr("123", "Other")),
+            (Tab::General, icon::GENERAL, tr("118", "General")),
+            (Tab::Network, icon::NETWORK, tr("119", "Network")),
+            (Tab::Filter, icon::FILTER, tr("120", "Filter")),
+            (Tab::Server, icon::SERVER, tr("121", "Server")),
+            (Tab::HiddenServices, icon::HIDDEN_SERVICES, tr("122", "Hidden services")),
+            (Tab::Lists, icon::LISTS, tr("546", "Lists")),
+            (Tab::Other, icon::OTHER, tr("123", "Other")),
         ];
-        ui.horizontal_wrapped(|ui| {
-            for (i, (_, label)) in tabs.iter().enumerate() {
-                ui.selectable_value(&mut self.tab, i, label);
-            }
-        });
-        ui.separator();
         let tab = tabs[self.tab.min(tabs.len() - 1)].0;
-        let footer = 34.0;
-        egui::ScrollArea::vertical()
-            .id_salt(("options-body", tab as u8))
-            .max_height((ui.available_height() - footer).max(100.0))
+        // The page fits the smallest window; it scrolls only when the desktop shrinks it.
+        egui::ScrollArea::both()
+            .id_salt(("options-page", tab as u8))
+            .max_height((ui.available_height() - TAB_BAR).max(100.0))
+            .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                special::before_fields(ui, tab, &mut self.draft);
-                generic_fields(ui, tab, &mut self.draft);
-                special::after_fields(ui, tab, &mut self.draft, countries);
-                if tab == Tab::Network {
-                    special::exit_proxies(ui, &mut self.draft, &self.exit_checks, commands);
+                let mut page = Page::new(ui, page::SIZE);
+                captions(&mut page, tab, &self.draft);
+                fields(&mut page, tab, &mut self.draft);
+                match tab {
+                    Tab::General => special::general(&mut page, &mut self.draft, theme, &mut self.new_profile),
+                    Tab::Network => special::bridges(&mut page, &mut self.draft),
+                    Tab::Filter => special::country_filter(&mut page, &mut self.draft, countries),
+                    Tab::Server => special::server(&mut page, &mut self.draft),
+                    Tab::HiddenServices => special::hidden_services(&mut page, &mut self.draft),
+                    Tab::Lists => special::lists(&mut page, &mut self.draft),
+                    Tab::Other => special::transports(&mut page, &mut self.draft),
                 }
             });
-        ui.separator();
+        special::new_profile_dialog(ui.ctx(), &mut self.new_profile);
+        // TabPosition = tpBottom; btnApplyOptions and btnCancelOptions are right of the tabs.
+        let mut apply = false;
         ui.horizontal(|ui| {
-            if ui.add_enabled(self.changed(), egui::Button::new(tr("115", "Apply"))).clicked() {
-                self.applied = self.draft.clone();
-                self.message = None;
-                commands.push(AppCommand::ApplySettings(Box::new(self.draft.clone())));
+            ui.set_height(TAB_BAR - 4.0);
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for (i, (_, image, label)) in tabs.iter().enumerate() {
+                let face = egui::Button::image_and_text(crate::icons::main(ui, *image), label)
+                    .selected(self.tab == i)
+                    .frame_when_inactive(self.tab == i)
+                    .min_size(egui::vec2(0.0, 24.0));
+                if ui.add(face).clicked() {
+                    self.tab = i;
+                }
             }
-            if ui.add_enabled(self.changed(), egui::Button::new(tr("116", "Cancel"))).clicked() {
-                self.draft = self.applied.clone();
-            }
-            if self.changed() {
-                ui.colored_label(ui.visuals().warn_fg_color, tr("gui.options.changed", "Settings changed"));
-            } else if let Some(message) = &self.message {
-                ui.label(message);
-            }
+            let changed = self.changed();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let face = |text| egui::Button::new(text).min_size(egui::vec2(72.0, 21.0));
+                if ui.add_enabled(changed, face(tr("116", "Cancel"))).clicked() {
+                    self.draft = self.applied.clone();
+                }
+                if ui.add_enabled(changed, face(tr("115", "Apply"))).clicked() {
+                    special::tidy_lists(&mut self.draft);
+                    self.applied = self.draft.clone();
+                    apply = true;
+                }
+            });
         });
+        apply
     }
 }
 
+/// Height of the tab buttons below the page (`TabHeight`, with a margin).
+const TAB_BAR: f32 = 30.0;
 /// Splits a Delphi `LoadList` value ("Авто,Включено,...") into item labels; falls back
 /// to the stable choice names when the catalog entry does not match.
 fn choice_labels(list_id: &str, choices: &[&str]) -> Vec<String> {
@@ -102,7 +122,8 @@ fn choice_labels(list_id: &str, choices: &[&str]) -> Vec<String> {
             return items;
         }
     }
-    choices.iter().map(|c| (*c).to_owned()).collect()
+    // cbxProxyType: untranslated names.
+    choices.iter().map(|c| if list_id.is_empty() { c.to_uppercase() } else { (*c).to_owned() }).collect()
 }
 
 fn humanize(path: &str) -> String {
@@ -116,11 +137,16 @@ fn humanize(path: &str) -> String {
 
 fn label_of(field: &Field) -> String {
     let fallback = humanize(field.path);
-    if field.label_id.is_empty() {
-        fallback
-    } else {
-        tr(field.label_id, &fallback).replace(['\n', '\r'], " ").trim_end_matches(':').to_owned()
+    match field.label_id.strip_prefix('=') {
+        Some(literal) => literal.to_owned(),
+        None if field.label_id.is_empty() => fallback,
+        None => tr(field.label_id, &fallback).replace(['\n', '\r'], " ").trim_end_matches(':').to_owned(),
     }
+}
+
+/// A `TextHint` without its Windows line ends and its `%s` place.
+fn hint_text(id: &str) -> String {
+    if id.is_empty() { String::new() } else { tr(id, "").replace('\r', "").replace("%s", "") }
 }
 
 fn slot<'a>(root: &'a mut toml::Value, path: &str) -> Option<&'a mut toml::Value> {
@@ -131,47 +157,48 @@ fn slot<'a>(root: &'a mut toml::Value, path: &str) -> Option<&'a mut toml::Value
     Some(cur)
 }
 
-/// Renders the [`spec::FIELDS`] of `tab` in the order and sections of [`layout`], and writes
-/// edits back through serde (so normalisation and ranges stay in one place).
-fn generic_fields(ui: &mut egui::Ui, tab: Tab, draft: &mut Settings) {
+/// The group boxes and labels of `tab`; a label is disabled with its field.
+fn captions(page: &mut Page, tab: Tab, draft: &Settings) {
+    for group in spec::GROUPS.iter().filter(|g| g.tab == tab) {
+        page.group(group.bounds, &tr(group.title_id, ""));
+    }
+    for label in spec::LABELS.iter().filter(|l| l.tab == tab) {
+        let text = match label.text {
+            spec_types::Text::Id(id) => tr(id, "").replace(['\n', '\r'], " "),
+            spec_types::Text::Unit(unit) => unit.text(),
+        };
+        let enabled = label.field.is_empty() || layout::enabled(label.field, draft);
+        page.label(label.bounds, label.right, enabled, &text);
+    }
+}
+
+/// Renders the [`spec::FIELDS`] of `tab` and writes edits back through serde (so
+/// normalisation and ranges stay in one place).
+fn fields(page: &mut Page, tab: Tab, draft: &mut Settings) {
     let Ok(mut value) = toml::Value::try_from(&*draft) else { return };
     let mut mask = draft.auto_sel_nodes.auto_sel_nodes_type.0;
-    let bridge_types = bridge_types(draft);
     let mut changed = false;
-    for (index, section) in layout::sections(tab).iter().enumerate() {
-        let fields: Vec<(&Field, u8)> = section
-            .items
-            .iter()
-            .filter_map(|item| {
-                spec::FIELDS.iter().find(|f| f.tab == tab && f.path == item.path).map(|f| (f, item.indent))
-            })
-            .collect();
-        if fields.is_empty() {
+    for field in spec::FIELDS.iter().filter(|f| f.tab == tab && !special::handled(f.path)) {
+        if !layout::visible(field.path, draft) {
             continue;
         }
-        ui.group(|ui| {
-            ui.set_width(ui.available_width() - 8.0);
-            if !section.title_id.is_empty() {
-                ui.strong(tr(section.title_id, "").replace(['\n', '\r'], " ").trim_end_matches(':').to_owned());
+        if let Some((bit, place)) = layout::auto_sel_box(field.path) {
+            // cbAutoSel*Enabled: the box switches the count beside it.
+            let mut on = mask & bit != 0;
+            if page.at(place, true, |ui| page::checkbox_right(ui, &mut on, &label_of(field))) {
+                mask ^= bit;
             }
-            egui::Grid::new(("opt-group", tab as u8, index))
-                .num_columns(2)
-                .spacing([16.0, 6.0])
-                .striped(false)
-                .show(ui, |ui| {
-                    for (field, indent) in fields {
-                        let enabled = layout::enabled(field.path, draft);
-                        if let Some(v) = slot(&mut value, field.path) {
-                            changed |= if field.path == "server.bridge_type" {
-                                bridge_type_row(ui, field, enabled, v, &bridge_types)
-                            } else {
-                                field_row(ui, field, indent, enabled, v, &mut mask)
-                            };
-                        }
-                    }
-                });
-        });
-        ui.add_space(6.0);
+        }
+        let Some(v) = slot(&mut value, field.path) else { continue };
+        let enabled = layout::enabled(field.path, draft);
+        changed |= match field.kind {
+            Kind::Multiline => page.area(field.bounds, enabled, |ui| multiline(ui, field, v)),
+            _ if field.path == "server.bridge_type" => {
+                let types = bridge_types(draft);
+                page.at(field.bounds, enabled, |ui| bridge_type(ui, v, types))
+            }
+            _ => page.at(field.bounds, enabled, |ui| control(ui, field, v)),
+        };
     }
     if mask != draft.auto_sel_nodes.auto_sel_nodes_type.0 {
         draft.auto_sel_nodes.auto_sel_nodes_type.0 = mask;
@@ -185,7 +212,6 @@ fn generic_fields(ui: &mut egui::Ui, tab: Tab, draft: &mut Settings) {
             *draft = updated;
         }
 }
-
 /// `cbxBridgeType` items: vanilla (an empty value), then the enabled server transports.
 fn bridge_types(draft: &Settings) -> Vec<String> {
     use tcp_core::settings::{TransportKind, TransportState};
@@ -199,142 +225,91 @@ fn bridge_types(draft: &Settings) -> Vec<String> {
 }
 
 /// `cbxBridgeType`: "Vanilla" or a server transport; an unknown saved value stays listed.
-fn bridge_type_row(ui: &mut egui::Ui, field: &Field, enabled: bool, v: &mut toml::Value, types: &[String]) -> bool {
+fn bridge_type(ui: &mut egui::Ui, v: &mut toml::Value, mut types: Vec<String>) -> bool {
     let current = v.as_str().unwrap_or_default().to_owned();
-    let mut items = types.to_vec();
-    if !items.contains(&current) {
-        items.push(current.clone());
+    if !types.contains(&current) {
+        types.push(current.clone());
     }
-    let caption = |t: &str| if t.is_empty() { tr("206", "Vanilla") } else { t.to_owned() };
-    let mut selected = current.clone();
-    ui.add_enabled_ui(enabled, |ui| ui.label(label_of(field)));
-    ui.add_enabled_ui(enabled, |ui| {
-        egui::ComboBox::from_id_salt(("opt", field.path)).selected_text(caption(&current)).show_ui(ui, |ui| {
-            for item in &items {
-                ui.selectable_value(&mut selected, item.clone(), caption(item));
-            }
-        });
-    });
-    ui.end_row();
-    if selected != current {
-        *v = toml::Value::String(selected);
-        return true;
+    let captions: Vec<String> =
+        types.iter().map(|t| if t.is_empty() { tr("206", "Vanilla") } else { t.clone() }).collect();
+    let mut index = types.iter().position(|t| *t == current).unwrap_or(0);
+    let changed = page::combo(ui, &mut index, &captions);
+    if changed {
+        *v = toml::Value::String(types.swap_remove(index));
     }
-    false
-}
-
-/// Width of one indent step of a sub-option.
-const INDENT: f32 = 18.0;
-
-/// One grid row: the caption (or nothing for a checkbox or memo) and the control with its
-/// unit, both greyed out when Main.pas disables them.
-fn field_row(
-    ui: &mut egui::Ui,
-    field: &Field,
-    indent: u8,
-    enabled: bool,
-    v: &mut toml::Value,
-    mask: &mut u32,
-) -> bool {
-    let label = label_of(field);
-    let pad = f32::from(indent) * INDENT;
-    let hint = (!field.hint_id.is_empty()).then(|| tr(field.hint_id, "").replace(['\r'], ""));
-    let mut changed = false;
-    // Caption column.
-    match (field.kind, layout::auto_sel_bit(field.path)) {
-        (_, Some(bit)) => {
-            // cbAutoSel*Enabled: the box switches the count beside it.
-            ui.horizontal(|ui| {
-                ui.add_space(pad);
-                let mut on = *mask & bit != 0;
-                if ui.checkbox(&mut on, label.clone()).changed() {
-                    *mask ^= bit;
-                }
-            });
-        }
-        (Kind::Bool | Kind::Multiline, _) => {
-            ui.label("");
-        }
-        _ => {
-            ui.add_enabled_ui(enabled, |ui| {
-                ui.horizontal(|ui| {
-                    ui.add_space(pad);
-                    ui.label(label.clone());
-                });
-            });
-        }
-    }
-    // Control column.
-    ui.add_enabled_ui(enabled, |ui| {
-        ui.horizontal(|ui| {
-            match field.kind {
-                Kind::Bool => {
-                    ui.add_space(pad);
-                    let mut b = v.as_bool().unwrap_or(false);
-                    if ui.checkbox(&mut b, label).changed() {
-                        *v = toml::Value::Boolean(b);
-                        changed = true;
-                    }
-                }
-                Kind::Int { min, max } => {
-                    let mut n = v.as_integer().unwrap_or(min);
-                    if ui.add(egui::DragValue::new(&mut n).range(min..=max)).changed() {
-                        *v = toml::Value::Integer(n.clamp(min, max));
-                        changed = true;
-                    }
-                }
-                Kind::Text => {
-                    let mut s = v.as_str().unwrap_or_default().to_owned();
-                    let mut edit = egui::TextEdit::singleline(&mut s).desired_width(260.0);
-                    if let Some(hint) = &hint {
-                        edit = edit.hint_text(hint.as_str());
-                    }
-                    if ui.add(edit).changed() {
-                        *v = toml::Value::String(s);
-                        changed = true;
-                    }
-                }
-                Kind::Multiline => {
-                    ui.add_space(pad);
-                    let mut s = v.as_str().unwrap_or_default().replace(',', "\n");
-                    let mut edit = egui::TextEdit::multiline(&mut s).desired_rows(4).desired_width(360.0);
-                    if let Some(hint) = &hint {
-                        edit = edit.hint_text(hint.as_str());
-                    }
-                    if ui.add(edit).changed() {
-                        let joined =
-                            s.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(",");
-                        *v = toml::Value::String(joined);
-                        changed = true;
-                    }
-                }
-                Kind::Choice { list_id, choices } => {
-                    let labels = choice_labels(list_id, choices);
-                    let current = v.as_str().unwrap_or_default().to_owned();
-                    let mut index = choices.iter().position(|c| *c == current).unwrap_or(0);
-                    let before = index;
-                    egui::ComboBox::from_id_salt(("opt", field.path))
-                        .selected_text(labels.get(index).cloned().unwrap_or_default())
-                        .show_ui(ui, |ui| {
-                            for (i, text) in labels.iter().enumerate() {
-                                ui.selectable_value(&mut index, i, text);
-                            }
-                        });
-                    if index != before {
-                        *v = toml::Value::String(choices[index].to_owned());
-                        changed = true;
-                    }
-                }
-            }
-            if let Some(unit) = field.unit.text() {
-                ui.label(unit);
-            }
-        });
-    });
-    ui.end_row();
     changed
 }
 
+/// The image of a `TSpeedButton` that stays down (`GroupIndex`), for a switch without a caption.
+fn switch_image(ui: &egui::Ui, control: &str) -> Option<egui::Image<'static>> {
+    match control {
+        "sbBridgesFileReadOnly" => Some(crate::icons::main(ui, crate::icons::main::READ_ONLY)),
+        "sbAutoSelUniqueByNodeType" => Some(crate::icons::menu(ui, crate::icons::menu::NODES)),
+        _ => None,
+    }
+}
+
+/// The control of a single value, over its whole place.
+fn control(ui: &mut egui::Ui, field: &Field, v: &mut toml::Value) -> bool {
+    match field.kind {
+        Kind::Bool => {
+            let mut on = v.as_bool().unwrap_or(false);
+            let changed = if let Some(image) = switch_image(ui, field.control) {
+                ui.spacing_mut().button_padding = egui::vec2(2.0, 2.0);
+                let face = egui::Button::image(image).selected(on).min_size(ui.max_rect().size());
+                let clicked = ui.add(face).on_hover_text(label_of(field)).clicked();
+                on ^= clicked;
+                clicked
+            } else {
+                let response = page::checkbox(ui, &mut on, &label_of(field));
+                if field.path == "network.use_exit_chain" {
+                    response.on_hover_text(tr("710", "")).changed()
+                } else {
+                    response.changed()
+                }
+            };
+            if changed {
+                *v = toml::Value::Boolean(on);
+            }
+            changed
+        }
+        Kind::Int { min, max } => {
+            let mut n = v.as_integer().unwrap_or(min);
+            let changed = page::spin(ui, &mut n, min..=max);
+            if changed {
+                *v = toml::Value::Integer(n.clamp(min, max));
+            }
+            changed
+        }
+        Kind::Text | Kind::Multiline => {
+            let mut text = v.as_str().unwrap_or_default().to_owned();
+            let changed = page::edit(ui, &mut text, &hint_text(field.hint_id)).changed();
+            if changed {
+                *v = toml::Value::String(text);
+            }
+            changed
+        }
+        Kind::Choice { list_id, choices } => {
+            let current = v.as_str().unwrap_or_default();
+            let mut index = choices.iter().position(|c| *c == current).unwrap_or(0);
+            let changed = page::combo(ui, &mut index, &choice_labels(list_id, choices));
+            if changed {
+                *v = toml::Value::String(choices[index].to_owned());
+            }
+            changed
+        }
+    }
+}
+
+/// A `TMemo` whose lines are stored as one comma-separated value.
+fn multiline(ui: &mut egui::Ui, field: &Field, v: &mut toml::Value) -> bool {
+    let mut text = v.as_str().unwrap_or_default().replace(',', "\n");
+    let changed = special::memo(ui, field.path, &mut text, &hint_text(field.hint_id), false, |_| true);
+    if changed {
+        *v = toml::Value::String(text.replace('\n', ","));
+    }
+    changed
+}
 #[cfg(test)]
 mod tests {
     use super::*;

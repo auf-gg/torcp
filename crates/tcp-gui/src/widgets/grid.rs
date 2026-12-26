@@ -25,6 +25,8 @@ pub struct GridColumn {
     /// Index of the row cell shown in this column; `None` = the column's position.
     /// Lets a caller drop columns without re-building the rows.
     pub field: Option<usize>,
+    /// `lsMain` image shown in the header in place of the title, which becomes the hint.
+    pub icon: Option<usize>,
 }
 
 impl GridColumn {
@@ -39,7 +41,13 @@ impl GridColumn {
             },
             width,
             field: None,
+            icon: None,
         }
+    }
+
+    pub fn icon(mut self, icon: usize) -> Self {
+        self.icon = Some(icon);
+        self
     }
 
     fn cell<'r>(&self, row: &'r GridRow, position: usize) -> Option<&'r GridCell> {
@@ -305,15 +313,20 @@ impl DataGrid<'_> {
         if focused {
             self.keyboard(ui, state);
         }
-        egui::ScrollArea::horizontal()
+        // TStringGrid: a sunken field with a border.
+        let visuals = ui.visuals();
+        let frame = egui::Frame::new()
+            .fill(visuals.extreme_bg_color)
+            .stroke(visuals.widgets.noninteractive.bg_stroke)
+            .inner_margin(1);
+        frame.show(ui, |ui| egui::ScrollArea::horizontal()
             .id_salt((self.id, "horizontal"))
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.with_layout(Layout::top_down(Align::LEFT), |ui| {
                     ui.set_min_width(
                         self.columns.iter().map(|c| c.width).sum::<f32>()
-                            + ui.spacing().item_spacing.x
-                                * self.columns.len().saturating_sub(1) as f32,
+                            + ui.visuals().table.cell_margin.sum().x * self.columns.len() as f32,
                     );
                     let mut table = TableBuilder::new(ui)
                         .id_salt(self.id)
@@ -331,7 +344,7 @@ impl DataGrid<'_> {
                     }
                     let mut sort_clicked = None;
                     table
-                        .header(24.0, |mut header| {
+                        .header(19.0, |mut header| {
                             for (index, column) in self.columns.iter().enumerate() {
                                 header.col(|ui| {
                                     let arrow = if state.sort.column == index {
@@ -343,14 +356,27 @@ impl DataGrid<'_> {
                                     } else {
                                         ""
                                     };
-                                    if ui.button(format!("{}{arrow}", column.title)).clicked() {
+                                    let title = match column.icon {
+                                        Some(icon) => {
+                                            ui.spacing_mut().item_spacing.x = 0.0;
+                                            let image = crate::icons::main(ui, icon).sense(Sense::click());
+                                            let clicked = ui.add(image).on_hover_text(&column.title).clicked();
+                                            if clicked {
+                                                sort_clicked = Some(index);
+                                            }
+                                            arrow.trim().to_owned()
+                                        }
+                                        None => format!("{}{arrow}", column.title),
+                                    };
+                                    let title = egui::Label::new(title).truncate().selectable(false);
+                                    if ui.add(title.sense(Sense::click())).clicked() {
                                         sort_clicked = Some(index);
                                     }
                                 });
                             }
                         })
                         .body(|body| {
-                            body.rows(23.0, state.order.len(), |mut row| {
+                            body.rows(18.0, state.order.len(), |mut row| {
                                 let index = row.index();
                                 let data = &self.rows[state.order[index]];
                                 row.set_selected(state.selected.contains(&data.id));
@@ -415,7 +441,7 @@ impl DataGrid<'_> {
                         state.cycle_sort(col);
                     }
                 });
-            });
+            }));
     }
 
     fn keyboard(&self, ui: &mut Ui, state: &mut GridState) {

@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 
 use egui::{Color32, Ui};
 
-use crate::i18n_shim::tr;
+use crate::{i18n_shim::tr, widgets::helpers::toggle};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LogLevel {
@@ -75,11 +75,15 @@ impl LogView {
         self.show_with(ui, |_| {});
     }
 
-    /// As [`show`](Self::show), with caller controls appended to the toolbar.
+    /// As [`show`](Self::show); `extra` adds controls to the toolbar from its right end.
     pub fn show_with(&mut self, ui: &mut Ui, extra: impl FnOnce(&mut Ui)) {
-        ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut self.autoscroll, tr("294", "Autoscroll"));
-            ui.checkbox(&mut self.word_wrap, tr("300", "Word wrap"));
+        let height = (ui.available_height() - 33.0).max(60.0);
+        ui.allocate_ui(egui::vec2(ui.available_width(), height), |ui| self.lines(ui));
+        ui.separator();
+        ui.horizontal(|ui| {
+            use crate::icons::main as icon;
+            toggle(ui, icon::AUTO_SCROLL, &mut self.autoscroll, &tr("294", "Autoscroll"));
+            toggle(ui, icon::WORD_WRAP, &mut self.word_wrap, &tr("300", "Word wrap"));
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut self.search)
                     .desired_width(160.0)
@@ -88,12 +92,12 @@ impl LogView {
             if edit.changed() {
                 self.found = None;
             }
-            if ui.button(tr("423", "Find next")).clicked()
-                || (edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-            {
+            if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 self.find_next();
+                edit.request_focus();
             }
-            if ui.button(tr("228", "Copy")).clicked() {
+            let copy = crate::icons::menu_button(ui, crate::icons::menu::COPY);
+            if copy.on_hover_text(tr("228", "Copy")).clicked() {
                 ui.ctx().copy_text(
                     self.lines
                         .iter()
@@ -102,9 +106,13 @@ impl LogView {
                         .join("\n"),
                 );
             }
-            extra(ui);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), extra);
         });
-        let row_height = 23.0;
+    }
+
+    fn lines(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let row_height = 15.0;
         let mut scroll = egui::ScrollArea::both()
             .id_salt("log-scroll")
             .auto_shrink([false, false])

@@ -6,14 +6,19 @@ the runtime adapter is not connected.
 
 ## Options
 
-Plain settings come from the generated `ui/options/spec.rs` (`tools/gen_options.py`:
-tab, group box, kind, range, unit label, placeholder and Delphi string IDs, read from
-Main.dfm and Languages.pas). `ui/options/layout.rs` is written by hand: the tabs stay one
-scrolling column (a deliberate choice over Main.dfm's fixed multi-column pages), so it
-lists the sections and their field order, indents sub-options as Main.dfm does and holds
-the enable rules of the `Check*Controls` procedures. A test fails when a generated field is
-neither placed nor listed as hidden. Collections and the country filter grid have editors
-in `ui/options/special.rs`.
+Every tab is one page of Main.dfm's size (`page::SIZE`), visible without scrolling in the
+800×604 window. `tools/gen_options.py` reads Main.dfm and Languages.pas and generates
+`ui/options/spec.rs`: the fields (kind, range, placeholder, Delphi string IDs, place), the
+group boxes, the constant labels and, in `spec::place`, the places of the remaining
+controls. `ui/options/page.rs` draws controls at such a place. `ui/options/layout.rs` holds
+the enable and visibility rules of the `Check*Controls` procedures; its tests check that
+fields stay inside the page and do not cover each other. Collections and the country
+filter grid have editors in `ui/options/special.rs`.
+
+The header and the Status panel use the same `Page`; Log, Circuits and Relays follow the
+Main.dfm order but take the size of the window. `theme::install_style` sets the 11 px font
+and the spacing of the VCL controls; keep new controls to these metrics (rows about 23 px
+apart, 21 px high). On Windows the font is the system's Tahoma.
 
 ## Integration boundary
 
@@ -86,11 +91,12 @@ together with the code.
   country codes (drawn from the `lsFlags` atlas), glyphs, or caller-owned texture IDs.
   `GridState.sort` and `scroll_top_on_sort` are serializable; egui persists column
   widths. Mutate sorting through `cycle_sort` to invalidate the order cache.
-* `ListEditor { text }.show(ui, id, hint, impl Fn(&str) -> bool) -> bool`:
-  multiline hint, per-line invalid highlighting, natural sort, deduplication,
-  normalized CRLF/CR/NBSP paste. The result means text changed.
-* `TrafficGraph::show(&mut self, ui, &[SpeedSample])`: DL/UL toggles, 1 minute
-  through 24 hours, grid/axes/maxima and hover rates. `sample_down(&[[f64; 2]],
+* `ListEditor { text }.show(ui, id, hint, read_only, impl Fn(&str) -> bool) -> bool`:
+  fills its place; multiline hint, per-line invalid highlighting, normalized CRLF/CR/NBSP
+  paste; natural sort, deduplication and clearing in the context menu. The result means
+  text changed.
+* `TrafficGraph::show(&mut self, ui, &[SpeedSample])`: fills its place;
+  period (1 minute through 24 hours) and DL/UL toggles in the context menu, grid/axes/maxima and hover rates. `sample_down(&[[f64; 2]],
   usize) -> Vec<[f64; 2]>` ports Delphi's LTTB downsampling.
 * `LogView::append(LogLine)`, `show(&mut self, ui)`, `find_next() -> Option<usize>`:
   bounded deque, virtualized unwrapped rows, wrap, autoscroll, copy, case-insensitive
@@ -131,7 +137,7 @@ PNG files, including dark, connecting and compact previews. For example:
 
 ```sh
 cargo build -p tcp-gui --example capture
-hyprcage create -name tcp-gui-port -size 1100x760 -no-mirror -json
+hyprcage create -name tcp-gui-port -size 800x604 -no-mirror -json
 hyprcage launch -cwd "$PWD" -env TCP_GUI_CAPTURE_HEADLESS=1 \
   -env LIBGL_ALWAYS_SOFTWARE=1 hc-tcp-gui-port -- \
   "$PWD/target/debug/examples/capture" "$PWD/docs/screenshots"
@@ -139,7 +145,7 @@ hyprcage destroy hc-tcp-gui-port
 ```
 
 Cage is a kiosk compositor and makes the native window fullscreen. The compact
-preview is cropped to the compact UI's 380×112 area; native resize/position and
+preview is cropped to the compact UI's 335×91 area; native resize/position and
 stay-on-top behavior require a conventional window manager for full verification.
 
 ### Side by side with the Delphi original
@@ -149,4 +155,5 @@ build of the port in one wine virtual desktop on a private screen: start each wi
 `wine explorer /desktop=cmp,1990x1090 <exe>` (same `WINEPREFIX`, `LANG` of the language
 to compare). Cage keeps that desktop fullscreen, but the two programs float in it at their
 own sizes. Wine has no symbol font such as Segoe UI Symbol, so a character missing from
-egui's fonts shows as a box there, as on a Windows system without that font.
+egui's fonts shows as a box there, as on a Windows system without that font. A new prefix
+has no Tahoma: copy `tahoma.ttf` of wine's own fonts to its `windows/Fonts`.

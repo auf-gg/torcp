@@ -69,7 +69,7 @@ pub fn profile_from_args(
     Ok(profile)
 }
 
-fn validate_profile(profile: &str) -> Result<(), PathError> {
+pub fn validate_profile(profile: &str) -> Result<(), PathError> {
     if profile.is_empty()
         || profile == "."
         || profile == ".."

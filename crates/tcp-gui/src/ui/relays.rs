@@ -9,8 +9,12 @@ use tcp_core::model::{COUNTRY_CODES, NodeType, ScanPurpose, ScanType};
 
 use crate::{
     i18n_shim::tr,
+    icons,
     view_model::AppCommand,
-    widgets::grid::{DataGrid, DataType, GridColumn},
+    widgets::{
+        grid::{DataGrid, DataType, GridColumn},
+        helpers::toggle,
+    },
 };
 
 use super::RelaysViewState;
@@ -24,21 +28,21 @@ pub(crate) fn relay_columns() -> Vec<GridColumn> {
     );
     let headers: Vec<_> = headers.split(',').collect();
     let mut cols: Vec<GridColumn> = [
-        (0, Text, 120.0),
-        (1, Text, 115.0),
+        (0, Text, 125.0),
+        (1, Text, 100.0),
         (3, Text, 125.0),
-        (5, Size, 85.0),
-        (6, Integer, 50.0),
-        (7, Text, 70.0),
-        (8, Integer, 65.0),
-        (9, Params, 100.0),
+        (5, Size, 70.0),
+        (6, Integer, 38.0),
+        (7, Text, 65.0),
+        (8, Integer, 48.0),
+        (9, Params, 75.0),
     ]
     .iter()
     .map(|&(index, kind, width)| {
         GridColumn::new(headers.get(index).unwrap_or(&"").to_string(), kind, width)
     })
     .collect();
-    cols.push(GridColumn::new(tr("546", "Lists"), Params, 70.0));
+    cols.push(GridColumn::new(tr("546", "Lists"), Params, 60.0));
     cols
 }
 
@@ -72,16 +76,49 @@ const CUSTOM_FILTERS: [(i32, &str, &str); 8] = [
     (7, "649", "Used fallback directories"),
 ];
 
+/// The list filter (`sbFavorites*`, `sbExcludeNodes`) and `miRtFilters`.
+fn list_filter(ui: &mut Ui, filter: &mut RoutersFilterState, commands: &mut Vec<AppCommand>) {
+    let before = filter.clone();
+    let list_text = CUSTOM_FILTERS
+        .iter()
+        .find(|f| f.0 == filter.current_custom)
+        .map_or_else(|| tr("567", "User query"), |f| tr(f.1, f.2));
+    egui::ComboBox::from_id_salt("relays-list").width(120.0).selected_text(list_text).show_ui(ui, |ui| {
+        for (value, id, text) in CUSTOM_FILTERS {
+            ui.selectable_value(&mut filter.current_custom, value, tr(id, text));
+        }
+    });
+    ui.menu_button(tr("526", "Filters"), |ui| {
+        for (bit, id, text) in [(1, "547", "Node type"), (2, "114", "Country"), (4, "566", "Consensus weight"), (8, "567", "User query")] {
+            let mut on = filter.current_types & bit != 0;
+            if ui.checkbox(&mut on, tr(id, text)).changed() {
+                filter.current_types ^= bit;
+            }
+        }
+        ui.separator();
+        if ui.button(tr("368", "Select All")).clicked() {
+            filter.current_types = 15;
+        }
+        if ui.button(tr("369", "Unselect All")).clicked() {
+            filter.current_types = 0;
+        }
+    });
+    if *filter != before {
+        commands.push(AppCommand::RelaysFilter(filter.clone()));
+    }
+}
+
 /// `paRouters` filter controls over the Delphi filter state (`Routers/CurrentFilter`).
 fn filter_bar(
     ui: &mut Ui,
     filter: &mut RoutersFilterState,
     routers: &tcp_core::settings::RoutersSettings,
+    count: String,
     commands: &mut Vec<AppCommand>,
 ) {
     let before = filter.clone();
     let mut apply_query = false;
-    ui.horizontal_wrapped(|ui| {
+    ui.horizontal(|ui| {
         ui.menu_button(tr("547", "Node type"), |ui| {
             for (mask, id, text) in NODE_TYPES {
                 if mask == 2048 {
@@ -106,6 +143,8 @@ fn filter_bar(
             }
         };
         egui::ComboBox::from_id_salt("relays-country")
+            .width(146.0)
+            .truncate()
             .selected_text(country_text)
             .height(400.0)
             .show_ui(ui, |ui| {
@@ -120,40 +159,15 @@ fn filter_bar(
                     ui.selectable_value(&mut filter.country, id, name);
                 }
             });
-        ui.label(tr("gui.min_weight", "Weight ≥ MB"));
-        ui.add(egui::DragValue::new(&mut filter.weight_mib).range(0..=10240));
-        let list_text = CUSTOM_FILTERS
-            .iter()
-            .find(|f| f.0 == filter.current_custom)
-            .map_or_else(|| tr("567", "User query"), |f| tr(f.1, f.2));
-        egui::ComboBox::from_id_salt("relays-list").selected_text(list_text).show_ui(ui, |ui| {
-            for (value, id, text) in CUSTOM_FILTERS {
-                ui.selectable_value(&mut filter.current_custom, value, tr(id, text));
-            }
-        });
-        ui.menu_button(tr("526", "Filters"), |ui| {
-            for (bit, id, text) in [(1, "547", "Node type"), (2, "114", "Country"), (4, "566", "Consensus weight"), (8, "567", "User query")] {
-                let mut on = filter.current_types & bit != 0;
-                if ui.checkbox(&mut on, tr(id, text)).changed() {
-                    filter.current_types ^= bit;
-                }
-            }
-            ui.separator();
-            if ui.button(tr("368", "Select All")).clicked() {
-                filter.current_types = 15;
-            }
-            if ui.button(tr("369", "Unselect All")).clicked() {
-                filter.current_types = 0;
-            }
-        });
-    });
-    ui.horizontal(|ui| {
+        let weight = ui.add(egui::DragValue::new(&mut filter.weight_mib).range(0..=10240));
+        weight.on_hover_text(tr("566", "Consensus weight"));
+        ui.label(tr("gui.min_weight", "MB/s"));
         let names: Vec<String> = tr("548", "Hash,Nickname,IPv4 address,IPv6 address,IPv4 port,IPv6 port,Version,Ping,Transport")
             .split(',')
             .map(str::to_owned)
             .collect();
         let current = names.get(filter.query_type as usize).cloned().unwrap_or_default();
-        egui::ComboBox::from_id_salt("relays-query-type").selected_text(current).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt("relays-query-type").width(88.0).truncate().selected_text(current).show_ui(ui, |ui| {
             for (index, name) in names.iter().enumerate() {
                 if let Some(kind) = QueryType::from_id(index as u8) {
                     ui.selectable_value(&mut filter.query_type, kind, name);
@@ -163,12 +177,16 @@ fn filter_bar(
         let edit = ui.add(
             egui::TextEdit::singleline(&mut filter.query_text)
                 .hint_text(tr("gui.search", "Search…"))
-                .desired_width(260.0),
+                .desired_width(190.0),
         );
         apply_query = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if edit.changed() && filter.query_text.trim().is_empty() {
             apply_query = true;
         }
+        // lbRoutersCount
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            crate::widgets::helpers::ellipsis_label(ui, count);
+        });
     });
     if apply_query {
         // edRoutersQueryKeyDown: Enter resets the list filter; with DisableFiltersOnUserQuery
@@ -456,22 +474,22 @@ pub fn relays(
     ask: &mut Option<(String, AppCommand)>,
     commands: &mut Vec<AppCommand>,
 ) {
-    filter_bar(ui, &mut state.filter, &settings.routers, commands);
+    // lbRoutersCount: every relay is counted once in the country totals.
+    let all: i128 = state.countries.rows.iter().filter_map(|r| r.cells.get(1)?.number).sum();
+    let shown = state.relays.rows.len();
+    let count = tr("321", "Shown: %d of %d")
+        .replacen("%d", &shown.to_string(), 1)
+        .replacen("%d", &all.max(shown as i128).to_string(), 1);
+    filter_bar(ui, &mut state.filter, &settings.routers, count, commands);
+    let grids = egui::vec2(ui.available_width(), (ui.available_height() - 26.0).max(100.0));
+    ui.allocate_ui(grids, |ui| {
+        ui.set_min_height(grids.y);
+        relay_grids(ui, state, settings, ask, commands);
+    });
     let scanner = &mut settings.scanner;
-    ui.horizontal_wrapped(|ui| {
-        ui.checkbox(&mut state.show_countries, tr("526", "Country filter"));
-        // lbRoutersCount: every relay is counted once in the country totals.
-        let all: i128 = state.countries.rows.iter().filter_map(|r| r.cells.get(1)?.number).sum();
-        let shown = state.relays.rows.len();
-        ui.label(
-            tr("321", "Shown: %d of %d")
-                .replacen("%d", &shown.to_string(), 1)
-                .replacen("%d", &all.max(shown as i128).to_string(), 1),
-        );
-        if ui.button(tr("284", "Refresh")).clicked() {
-            commands.push(AppCommand::RefreshRelays);
-        }
-        ui.label(format!("{}: {}", tr("643", "Selected"), state.relays.state.selected.len()));
+    ui.horizontal(|ui| {
+        toggle(ui, icons::main::FLAG, &mut state.show_countries, &tr("114", "Country"));
+        list_filter(ui, &mut state.filter, commands);
         ui.separator();
         let selected: Vec<String> = state.relays.state.selected.iter().cloned().collect();
         let scanning = state.scan.is_some();
@@ -481,13 +499,25 @@ pub fn relays(
         if ui.button(tr("gui.autosel", "Auto-select nodes")).clicked() {
             commands.push(AppCommand::AutoSelect);
         }
-        if let Some(text) = &state.scan {
-            ui.spinner();
-            ui.label(text);
+        if ui.button(tr("284", "Refresh")).clicked() {
+            commands.push(AppCommand::RefreshRelays);
         }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(format!("{}: {}", tr("643", "Selected"), selected.len()));
+        });
     });
+}
+
+/// The optional country totals and `sgRouters`.
+fn relay_grids(
+    ui: &mut Ui,
+    state: &mut RelaysViewState,
+    settings: &tcp_core::settings::Settings,
+    ask: &mut Option<(String, AppCommand)>,
+    commands: &mut Vec<AppCommand>,
+) {
     if state.show_countries {
-        ui.allocate_ui(egui::vec2(ui.available_width(), 135.0), |ui| {
+        ui.allocate_ui(egui::vec2(ui.available_width(), 120.0), |ui| {
             let cols = columns(&[
                 ("114", "Country", DataType::Text, 150.0),
                 ("323", "Relays", DataType::Integer, 100.0),
@@ -496,11 +526,9 @@ pub fn relays(
             ]);
             grid(ui, "countries", &mut state.countries, &cols, commands, GridMenu::Plain);
         });
-        ui.separator();
     }
     let columns = relay_columns();
     let selected: Vec<String> = state.relays.state.selected.iter().cloned().collect();
-    let settings_ro: &tcp_core::settings::Settings = settings;
     let scanning = state.scan.is_some();
     let view = &mut state.relays;
     DataGrid {
@@ -514,7 +542,7 @@ pub fn relays(
         let ids = if selected.contains(&row.id) { selected.clone() } else { vec![row.id.clone()] };
         extract_menu(ui, &ids, commands);
         if let [id] = ids.as_slice() {
-            relay_operations(ui, id, settings_ro, scanning, ask, commands);
+            relay_operations(ui, id, settings, scanning, ask, commands);
         }
         node_menu(ui, ids, commands);
         ui.separator();

@@ -2,7 +2,7 @@
 
 use std::{path::PathBuf, sync::mpsc};
 
-use tcp_gui::{App, ui::Panel, view_model::ConnectionState};
+use tcp_gui::{App, app::{COMPACT_SIZE, FULL_SIZE}, ui::Panel, view_model::ConnectionState};
 
 struct Capture {
     app: App,
@@ -65,14 +65,12 @@ impl eframe::App for Capture {
         if name == "compact" && !self.app.window.compact {
             self.app.window.compact = true;
             ui.ctx()
-                .send_viewport_cmd(egui::ViewportCommand::MinInnerSize(egui::vec2(
-                    335.0, 100.0,
-                )));
+                .send_viewport_cmd(egui::ViewportCommand::MinInnerSize(COMPACT_SIZE));
             ui.ctx()
-                .send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(380.0, 112.0)));
+                .send_viewport_cmd(egui::ViewportCommand::InnerSize(COMPACT_SIZE));
         }
         if name == "compact" {
-            ui.allocate_ui(egui::vec2(380.0, 112.0), |ui| self.app.show(ui));
+            ui.allocate_ui(COMPACT_SIZE, |ui| self.app.show(ui));
         } else {
             self.app.show(ui);
         }
@@ -89,7 +87,7 @@ impl eframe::App for Capture {
                     let image =
                         image::RgbaImage::from_raw(width, height, rgba).expect("RGBA screenshot");
                     let crop =
-                        image::imageops::crop_imm(&image, 0, 0, 380.min(width), 112.min(height))
+                        image::imageops::crop_imm(&image, 0, 0, 335.min(width), 91.min(height))
                             .to_image();
                     let (width, height) = crop.dimensions();
                     (crop.into_raw(), width, height)
@@ -125,8 +123,8 @@ fn main() -> eframe::Result<()> {
         eframe::NativeOptions {
             renderer: eframe::Renderer::Glow,
             viewport: egui::ViewportBuilder::default()
-                .with_inner_size([950.0, 680.0])
-                .with_min_inner_size([335.0, 100.0]),
+                .with_inner_size(FULL_SIZE)
+                .with_min_inner_size(COMPACT_SIZE),
             persist_window: false,
             ..Default::default()
         },

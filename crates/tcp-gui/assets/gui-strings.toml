@@ -4,6 +4,20 @@
 # Terms follow the Delphi translations (de: Brücke, Kette, Relais; es: puente,
 # circuito, relay; zh: 网桥, 链, 中继).
 
+["light"]
+en = "Light"
+ru = "Светлая"
+de = "Hell"
+es = "Claro"
+zh = "浅色"
+
+["dark_short"]
+en = "Dark"
+ru = "Тёмная"
+de = "Dunkel"
+es = "Oscuro"
+zh = "深色"
+
 ["accent.0"]
 en = "Blue"
 ru = "Синий"
@@ -115,13 +129,6 @@ ru = "ДЕМО · Только синтетические данные. Tor не
 de = "DEMO · Nur synthetische Daten. Kein Tor-Prozess und keine Netzwerkverbindung aktiv."
 es = "DEMO · Solo datos sintéticos. No hay ningún proceso de Tor ni conexión de red activos."
 zh = "演示 · 仅为模拟数据。没有运行 Tor 进程，也没有网络连接。"
-
-["entry"]
-en = "Entry"
-ru = "Входные"
-de = "Entry"
-es = "Entrada"
-zh = "入口"
 
 ["err.control"]
 en = "Control port connection failed"
@@ -284,13 +291,6 @@ de = "Spitznamen"
 es = "Apodos"
 zh = "昵称"
 
-["exit"]
-en = "Exit"
-ru = "Выходные"
-de = "Exit"
-es = "Salida"
-zh = "出口"
-
 ["exit_chain.started"]
 en = "Exit chain started"
 ru = "Цепочка выхода запущена"
@@ -346,41 +346,6 @@ ru = "Скопировано в буфер обмена"
 de = "In die Zwischenablage kopiert"
 es = "Copiado al portapapeles"
 zh = "已复制到剪贴板"
-
-["fallback_dirs"]
-en = "Fallback directories"
-ru = "Резервные каталоги"
-de = "Fallback-Verzeichnisse"
-es = "Directorios de respaldo"
-zh = "备用目录"
-
-["fav.entry"]
-en = "Favourite entry nodes"
-ru = "Избранные входные узлы"
-de = "Bevorzugte Entry-Knoten"
-es = "Nodos de entrada favoritos"
-zh = "收藏的入口节点"
-
-["fav.exclude"]
-en = "Excluded nodes"
-ru = "Исключённые узлы"
-de = "Excluded-Knoten"
-es = "Nodos excluidos"
-zh = "排除的节点"
-
-["fav.exit"]
-en = "Favourite exit nodes"
-ru = "Избранные выходные узлы"
-de = "Bevorzugte Exit-Knoten"
-es = "Nodos de salida favoritos"
-zh = "收藏的出口节点"
-
-["fav.middle"]
-en = "Favourite middle nodes"
-ru = "Избранные промежуточные узлы"
-de = "Bevorzugte Middle-Knoten"
-es = "Nodos intermedios favoritos"
-zh = "收藏的中间节点"
 
 ["flags.hint"]
 en = "Guard · Fast · Stable · Exit / Hidden-service directory"
@@ -473,19 +438,12 @@ de = "Programm für den steckbaren Transport nicht gefunden"
 es = "No se encontró el programa del transporte conectable"
 zh = "未找到可插拔传输程序"
 
-["middle"]
-en = "Middle"
-ru = "Промежуточные"
-de = "Middle"
-es = "Intermedio"
-zh = "中间"
-
 ["min_weight"]
-en = "Weight ≥ MB"
-ru = "Вес ≥ МБ"
-de = "Gewicht ≥ MB"
-es = "Peso ≥ MB"
-zh = "权重 ≥ MB"
+en = "MB/s"
+ru = "МБ/с"
+de = "MB/s"
+es = "MB/s"
+zh = "MB/s"
 
 ["ms"]
 en = "ms"
@@ -494,13 +452,6 @@ de = "ms"
 es = "ms"
 zh = "毫秒"
 
-["options.changed"]
-en = "Settings changed"
-ru = "Настройки изменены"
-de = "Einstellungen geändert"
-es = "Configuración modificada"
-zh = "设置已更改"
-
 ["pt.add"]
 en = "+ Transport"
 ru = "+ Транспорт"
@@ -508,54 +459,12 @@ de = "+ Transport"
 es = "+ Transporte"
 zh = "+ 传输"
 
-["pt.auto"]
-en = "Auto"
-ru = "Авто"
-de = "Auto"
-es = "Auto"
-zh = "自动"
-
-["pt.both"]
-en = "Both"
-ru = "Клиент и сервер"
-de = "Client und Server"
-es = "Cliente y servidor"
-zh = "客户端和服务器"
-
-["pt.client"]
-en = "Client"
-ru = "Клиент"
-de = "Client"
-es = "Cliente"
-zh = "客户端"
-
-["pt.disabled"]
-en = "Disabled"
-ru = "Выключен"
-de = "Deaktiviert"
-es = "Desactivado"
-zh = "已禁用"
-
-["pt.enabled"]
-en = "Enabled"
-ru = "Включён"
-de = "Aktiviert"
-es = "Activado"
-zh = "已启用"
-
 ["pt.reset"]
 en = "Reset to defaults"
 ru = "Сбросить по умолчанию"
 de = "Auf Standard zurücksetzen"
 es = "Restablecer valores predeterminados"
 zh = "恢复默认值"
-
-["pt.server"]
-en = "Server"
-ru = "Сервер"
-de = "Server"
-es = "Servidor"
-zh = "服务器"
 
 ["remove"]
 en = "Remove"
@@ -675,34 +584,6 @@ ru = "Избранные узлы"
 de = "Bevorzugte Knoten"
 es = "Nodos favoritos"
 zh = "收藏的节点"
-
-["transports"]
-en = "Pluggable transports"
-ru = "Подключаемые транспорты"
-de = "Steckbare Transporte"
-es = "Transportes conectables"
-zh = "可插拔传输"
-
-["transports.handler"]
-en = "Handler"
-ru = "Обработчик"
-de = "Handler"
-es = "Manejador"
-zh = "处理程序"
-
-["transports.names"]
-en = "Transports"
-ru = "Транспорты"
-de = "Transporte"
-es = "Transportes"
-zh = "传输"
-
-["transports.params"]
-en = "Parameters"
-ru = "Параметры"
-de = "Parameter"
-es = "Parámetros"
-zh = "参数"
 
 ["tray.unavailable"]
 en = "Tray unavailable — minimizing and closing keep normal desktop behavior."

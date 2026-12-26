@@ -52,8 +52,8 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_app_id("tor-control-panel")
-            .with_inner_size([950.0, 680.0])
-            .with_min_inner_size([760.0, 560.0])
+            .with_inner_size(tcp_gui::app::FULL_SIZE)
+            .with_min_inner_size(tcp_gui::app::FULL_SIZE)
             .with_icon(egui::IconData {
                 rgba: tcp_gui::tray::icon_rgba(tcp_gui::view_model::ConnectionState::Stopped),
                 width: 32,
