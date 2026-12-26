@@ -213,10 +213,14 @@ fn paths_lock_atomic_replacement_and_private_permissions() -> Result<(), Box<dyn
     ));
     fs::create_dir(&dir)?;
     let user_root = dir.join("config");
-    let exe = dir.join("tor-control-panel");
+    let exe = dir.join("torcp");
     let paths = Paths::for_profile(&exe, "User", &user_root)?;
     assert!(paths.portable);
     assert_eq!(paths.user_dir, dir.join("Data/User"));
+    // An installed copy keeps new profiles out of its folder.
+    fs::write(dir.join("uninstall.exe"), "")?;
+    assert!(Paths::for_profile(&exe, "User", &user_root)?.portable);
+    assert!(!Paths::for_profile(&exe, "Work", &user_root)?.portable);
     fs::create_dir_all(user_root.join("User"))?;
     let user_paths = Paths::for_profile(&exe, "User", &user_root)?;
     assert!(!user_paths.portable);

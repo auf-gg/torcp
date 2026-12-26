@@ -38,8 +38,9 @@ use tcp_tor::process::{LogSeverity, ProcessEvent, TorHandle, TorLaunch, TorProce
 
 use crate::i18n_shim::tr;
 use crate::ui::proxies::proxy_info;
+use crate::update;
 use crate::view_model::{
-    AppCommand, AppEvent, ClientStatus, CommandSink, ConnectionState, EventSink, GridKind, ProxyCheck,
+    AppCommand, AppEvent, ClientStatus, CommandSink, ConnectionState, EventSink, GridKind, ProxyCheck, Update,
 };
 use crate::widgets::log_view::{LogLevel, LogLine};
 
@@ -124,6 +125,7 @@ struct Controller {
     relays_dirty: bool,
     auto_select_pending: bool,
     last_auto_scan: std::time::Instant,
+    last_update_check: Option<std::time::Instant>,
     /// Bridge lines written by the last apply (`SaveBridgesData`).
     active_bridges: Vec<String>,
     /// A bridge was marked dead by `CheckDirFetches`: re-apply bridges (`BridgesRecalculate`).
@@ -187,6 +189,7 @@ impl Controller {
             relays_dirty: false,
             auto_select_pending: false,
             last_auto_scan: std::time::Instant::now(),
+            last_update_check: None,
             active_bridges: Vec::new(),
             bridges_recalculate: false,
             last_bridges_apply: std::time::Instant::now(),
@@ -620,6 +623,8 @@ impl Controller {
 
     async fn command(&mut self, command: AppCommand) {
         match command {
+            AppCommand::CheckUpdate => self.check_update(true),
+            AppCommand::InstallUpdate(version) => self.install_update(version),
             AppCommand::Start => {
                 if self.tor.is_some() {
                     self.stop_tor().await;
@@ -1236,6 +1241,13 @@ impl Controller {
     /// `TSendHttpThread`: check the exit through tor's SOCKS or HTTP tunnel port, as
     /// chosen by `CheckIpProxyType` (auto prefers SOCKS).
     fn check_exit_soon(&self) {
+        if let Some(proxy) = self.tor_proxy() {
+            let url = self.settings.user_overrides_check_url();
+            self.net.send_data_through_proxy(proxy, url);
+        }
+    }
+
+    fn tor_proxy(&self) -> Option<CheckProxy> {
         use tcp_core::settings::CheckIpProxyType;
         let n = &self.settings.network;
         let socks = (n.use_socks || n.use_exit_chain)
@@ -1243,14 +1255,91 @@ impl Controller {
         let http = n
             .use_http_tunnel
             .then(|| CheckProxy::HttpTunnel(SocketAddr::new(local_host(&n.http_tunnel_host), n.http_tunnel_port as u16)));
-        let proxy = match n.check_ip_proxy_type {
+        match n.check_ip_proxy_type {
             CheckIpProxyType::Http => http.or(socks),
             CheckIpProxyType::Auto | CheckIpProxyType::Socks => socks.or(http),
-        };
-        if let Some(proxy) = proxy {
-            let url = self.settings.user_overrides_check_url();
-            self.net.send_data_through_proxy(proxy, url);
         }
+    }
+
+    // ---- updates of the program --------------------------------------------------------
+
+    /// The proxy of a connected tor, for [`crate::update`].
+    fn update_proxy(&self) -> Option<String> {
+        let proxy = self.tor_proxy().filter(|_| self.status.state == ConnectionState::Running)?;
+        Some(match proxy {
+            // The name gives the downloads a circuit of their own.
+            CheckProxy::Socks(address) => format!("socks5h://torcp-update:0@{address}"),
+            CheckProxy::HttpTunnel(address) => format!("http://{address}"),
+        })
+    }
+
+    /// Without `manual` only through tor and at most every six hours.
+    fn check_update(&mut self, manual: bool) {
+        const INTERVAL: Duration = Duration::from_secs(6 * 3600);
+        let proxy = self.update_proxy();
+        let due = self.last_update_check.is_none_or(|last| last.elapsed() >= INTERVAL);
+        if !manual && !(update::SUPPORTED && self.settings.main.check_updates && proxy.is_some() && due) {
+            return;
+        }
+        self.last_update_check = Some(std::time::Instant::now());
+        let install = !manual && self.settings.main.install_updates && self.can_update();
+        let folder = update::folder(&self.paths);
+        let sink = self.sink.clone();
+        tokio::task::spawn_blocking(move || {
+            let error = |e| AppEvent::Error(format!("{}: {e}", tr("gui.update.failed", "Update failed")));
+            let _ = match update::check(proxy.as_deref()) {
+                Ok(Some(version)) if install && !update::downloaded(&folder, &version) => {
+                    if let Err(e) = update::download(proxy.as_deref(), &version, &folder, |_| ()) {
+                        tracing::warn!("update: {e}");
+                        return;
+                    }
+                    let _ = sink.send(AppEvent::Update(Update::Available(version.clone())));
+                    let text = tr("gui.update.ready", "Version %s is downloaded and will be installed at the next start.");
+                    sink.send(AppEvent::Error(tcp_core::i18n::format_placeholders(&text, &[&version])))
+                }
+                Ok(Some(version)) => sink.send(AppEvent::Update(Update::Available(version))),
+                Ok(None) if manual => {
+                    sink.send(AppEvent::Error(tr("gui.update.latest", "This is the latest version of the program.")))
+                }
+                Err(e) if manual => sink.send(error(e)),
+                Err(e) => {
+                    tracing::debug!("update: {e}");
+                    return;
+                }
+                Ok(None) => return,
+            };
+        });
+    }
+
+    fn can_update(&self) -> bool {
+        tcp_core::paths::is_directory_writable(&self.paths.program_dir)
+    }
+
+    fn install_update(&mut self, version: String) {
+        if !self.can_update() {
+            let text = tr("gui.update.readonly", "The program folder is read-only. Install version %s by hand: %s");
+            let page = format!("{}/latest", update::RELEASES);
+            return self.notice(tcp_core::i18n::format_placeholders(&text, &[&version, &page]));
+        }
+        self.last_update_check = Some(std::time::Instant::now());
+        let (proxy, folder, sink) = (self.update_proxy(), update::folder(&self.paths), self.sink.clone());
+        tokio::task::spawn_blocking(move || {
+            if !update::downloaded(&folder, &version) {
+                let mut shown = None;
+                let result = update::download(proxy.as_deref(), &version, &folder, |percent| {
+                    if shown.replace(percent) != Some(percent) {
+                        let _ = sink.send(AppEvent::Update(Update::Downloading(version.clone(), percent)));
+                    }
+                });
+                if let Err(e) = result {
+                    let _ = sink.send(AppEvent::Update(Update::Available(version)));
+                    let _ = sink.send(AppEvent::Error(format!("{}: {e}", tr("gui.update.failed", "Update failed"))));
+                    return;
+                }
+            }
+            update::NOW.store(true, std::sync::atomic::Ordering::Relaxed);
+            let _ = sink.send(AppEvent::Command(AppCommand::Exit));
+        });
     }
 
     fn show_exit(&mut self, fingerprint: &str) {
@@ -1676,6 +1765,7 @@ impl Controller {
     }
 
     async fn tick(&mut self) {
+        self.check_update(false);
         // miCircuitsUpdateSpeed: 500/1000/4000 ms, 0 = only "Refresh".
         let interval = self.settings.circuits.update_interval;
         if self.circuits_dirty

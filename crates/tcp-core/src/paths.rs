@@ -103,9 +103,12 @@ impl Paths {
             io::Error::new(io::ErrorKind::InvalidInput, "executable has no parent")
         })?;
         let per_user = per_user_root.join(profile);
-        let portable = !per_user.is_dir() && is_directory_writable(program_dir);
+        let own = program_dir.join("Data").join(profile);
+        // The Windows installer writes to a folder of the user, which is writable as well.
+        let installed = program_dir.join("uninstall.exe").is_file();
+        let portable = !per_user.is_dir() && (own.is_dir() || !installed) && is_directory_writable(program_dir);
         let user_dir = if portable {
-            program_dir.join("Data").join(profile)
+            own
         } else {
             per_user
         };

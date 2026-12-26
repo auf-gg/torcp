@@ -142,7 +142,7 @@ fn desktop_entry(program: &str, profile: &str, name: &str) -> String {
         out.replace('\\', "\\\\")
     };
     format!(
-        "[Desktop Entry]\nType=Application\nName={name}\nExec={} {}\nIcon=tor-control-panel\nTerminal=false\n",
+        "[Desktop Entry]\nType=Application\nName={name}\nExec={} {}\nIcon=torcp\nTerminal=false\n",
         quote(program),
         quote(&format!("--profile={profile}")),
     )
@@ -177,7 +177,7 @@ pub fn set_autostart(profile: &str, on: bool) -> std::io::Result<()> {
 fn autostart_file(profile: &str) -> std::io::Result<std::path::PathBuf> {
     let dirs = directories::BaseDirs::new().filter(|_| !cfg!(target_os = "macos"));
     let dirs = dirs.ok_or(std::io::ErrorKind::Unsupported)?;
-    Ok(dirs.config_dir().join("autostart").join(format!("tor-control-panel-{profile}.desktop")))
+    Ok(dirs.config_dir().join("autostart").join(format!("torcp-{profile}.desktop")))
 }
 
 #[cfg(not(windows))]

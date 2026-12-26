@@ -92,6 +92,7 @@ section! { LogSettings {
 section! { MainSettings {
     auth_method: AuthMethod = AuthMethod::Cookie,
     avoid_disk_writes: bool = false,
+    check_updates: bool = true,
     circuit_build_timeout: i64 = 60,
     circuit_padding: CircuitPadding = CircuitPadding::Enabled,
     clear_previous_search_query: bool = false,
@@ -106,6 +107,7 @@ section! { MainSettings {
     geo_ipv6_file_id: String = "".into(),
     hashed_control_password: String = "".into(),
     hide_ipv6_addreses: bool = true,
+    install_updates: bool = false,
     language: i64 = 1049,
     last_place: LastPlace = LastPlace::Options,
     learn_circuit_build_timeout: bool = true,

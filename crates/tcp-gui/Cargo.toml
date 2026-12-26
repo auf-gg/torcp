@@ -7,7 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [[bin]]
-name = "tor-control-panel"
+name = "torcp"
 path = "src/main.rs"
 
 [dependencies]
@@ -24,6 +24,11 @@ eframe = { workspace = true, features = ["persistence", "glow"] }
 egui.workspace = true
 egui_extras.workspace = true
 sys-locale = "0.3"
+sha2.workspace = true
+hex.workspace = true
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "socks-proxy"] }
+# Only for its re-export of rustls with the `ring` provider.
+tokio-rustls.workspace = true
 # Decodes the Delphi image lists in assets/icons (PNG strips).
 image = { version = "0.25", default-features = false, features = ["png"] }
 

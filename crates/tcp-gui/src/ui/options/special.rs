@@ -48,7 +48,11 @@ fn autostart(page: &mut Page, state: &mut Autostart) {
     let profile = PATHS.get().map(|p| p.profile.as_str());
     let mut on = *state.on.get_or_insert_with(|| profile.is_some_and(crate::shell::autostart));
     page.at(Bounds::new(439, 325, 320, 17), profile.is_some(), |ui| {
-        let text = tr("gui.autostart", "Start with the system");
+        let mut text = tr("gui.autostart", "Start with the system");
+        if let Some(error) = &state.error {
+            text.clone_from(error);
+            ui.visuals_mut().override_text_color = Some(ui.visuals().error_fg_color);
+        }
         if page::checkbox(ui, &mut on, &text).changed()
             && let Some(profile) = profile
         {
@@ -56,11 +60,17 @@ fn autostart(page: &mut Page, state: &mut Autostart) {
             state.on = None;
         }
     });
-    if let Some(error) = &state.error {
-        page.area(Bounds::new(455, 346, 304, 34), true, |ui| {
-            ui.colored_label(ui.visuals().error_fg_color, error);
-        });
-    }
+}
+
+/// See [`crate::update`]. Not in Main.dfm.
+fn updates(page: &mut Page, draft: &mut Settings) {
+    let main = &mut draft.main;
+    page.at(Bounds::new(439, 348, 320, 17), true, |ui| {
+        page::checkbox(ui, &mut main.check_updates, &tr("gui.update.option", "Check for updates through Tor"));
+    });
+    page.at(Bounds::new(455, 371, 304, 17), main.check_updates, |ui| {
+        page::checkbox(ui, &mut main.install_updates, &tr("gui.update.auto", "Install updates automatically"));
+    });
 }
 
 pub fn general(
@@ -71,6 +81,9 @@ pub fn general(
     start: &mut Autostart,
 ) {
     autostart(page, start);
+    if crate::update::SUPPORTED {
+        updates(page, draft);
+    }
     let languages = tcp_core::i18n::available_languages(None).unwrap_or_default();
     let names: Vec<&str> = languages.iter().map(|(_, info)| info.name.as_str()).collect();
     let mut index = languages

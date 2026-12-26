@@ -661,3 +661,73 @@ ru = "Proxy"
 de = "Proxy"
 es = "Proxy"
 zh = "代理"
+
+["update.check"]
+en = "Check for updates"
+ru = "Проверить обновления"
+de = "Nach Updates suchen"
+es = "Buscar actualizaciones"
+zh = "检查更新"
+
+["update.option"]
+en = "Check for updates through Tor"
+ru = "Проверять обновления через Tor"
+de = "Über Tor nach Updates suchen"
+es = "Buscar actualizaciones a través de Tor"
+zh = "通过 Tor 检查更新"
+
+["update.auto"]
+en = "Install updates automatically"
+ru = "Устанавливать обновления автоматически"
+de = "Updates automatisch installieren"
+es = "Instalar actualizaciones automáticamente"
+zh = "自动安装更新"
+
+["update.available"]
+en = "Version %s is available. To install it, open the menu of the gear button."
+ru = "Доступна версия %s. Чтобы установить её, откройте меню кнопки с шестерёнкой."
+de = "Version %s ist verfügbar. Zum Installieren das Menü der Zahnrad-Schaltfläche öffnen."
+es = "La versión %s está disponible. Para instalarla, abra el menú del botón del engranaje."
+zh = "版本 %s 可用。要安装它，请打开齿轮按钮的菜单。"
+
+["update.install"]
+en = "Install version %s and restart"
+ru = "Установить версию %s и перезапустить"
+de = "Version %s installieren und neu starten"
+es = "Instalar la versión %s y reiniciar"
+zh = "安装版本 %s 并重新启动"
+
+["update.loading"]
+en = "Downloading version %s"
+ru = "Загрузка версии %s"
+de = "Version %s wird heruntergeladen"
+es = "Descargando la versión %s"
+zh = "正在下载版本 %s"
+
+["update.ready"]
+en = "Version %s is downloaded and will be installed at the next start."
+ru = "Версия %s загружена и установится при следующем запуске."
+de = "Version %s ist heruntergeladen und wird beim nächsten Start installiert."
+es = "La versión %s está descargada y se instalará en el próximo inicio."
+zh = "版本 %s 已下载，将在下次启动时安装。"
+
+["update.latest"]
+en = "This is the latest version of the program."
+ru = "Установлена последняя версия программы."
+de = "Dies ist die neueste Version des Programms."
+es = "Esta es la última versión del programa."
+zh = "这是该程序的最新版本。"
+
+["update.failed"]
+en = "Update failed"
+ru = "Не удалось обновить программу"
+de = "Aktualisierung fehlgeschlagen"
+es = "Error al actualizar"
+zh = "更新失败"
+
+["update.readonly"]
+en = "The program folder is read-only. Install version %s by hand: %s"
+ru = "Папка программы доступна только для чтения. Установите версию %s вручную: %s"
+de = "Der Programmordner ist schreibgeschützt. Version %s bitte von Hand installieren: %s"
+es = "La carpeta del programa es de solo lectura. Instale la versión %s manualmente: %s"
+zh = "程序文件夹为只读。请手动安装版本 %s：%s"

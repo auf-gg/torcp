@@ -87,6 +87,7 @@ The new log retention enum includes one year; Delphi erroneously rejected its ow
 | `log.write_log_file` | `bool` | `true` | — | Log/WriteLogFile (miWriteLogFile) |  |
 | `main.auth_method` | `AuthMethod` | `"cookie"` | cookie, password | Main/AuthMethod (cbxAuthMethod) | CookieAuthentication |
 | `main.avoid_disk_writes` | `bool` | `false` | — | Main/AvoidDiskWrites (cbAvoidDiskWrites) | AvoidDiskWrites |
+| `main.check_updates` | `bool` | `true` | — | not in Delphi (Windows only) |  |
 | `main.circuit_build_timeout` | `i64` | `60` | 10..2592000 | Main/CircuitBuildTimeout (udCircuitBuildTimeout) | CircuitBuildTimeout |
 | `main.circuit_padding` | `CircuitPadding` | `"enabled"` | enabled, reduced, disabled | Main/CircuitPadding (cbxCircuitPadding) | CircuitPadding, ReducedCircuitPadding |
 | `main.clear_previous_search_query` | `bool` | `false` | — | Main/ClearPreviousSearchQuery (cbClearPreviousSearchQuery) |  |
@@ -102,6 +103,7 @@ The new log retention enum includes one year; Delphi erroneously rejected its ow
 | `main.geo_ipv6_file_id` | `String` | `""` | — | Main/GeoIPv6FileID |  |
 | `main.hashed_control_password` | `String` | `""` | — | Main/HashedControlPassword | HashedControlPassword |
 | `main.hide_ipv6_addreses` | `bool` | `true` | — | Main/HideIPv6Addreses (cbHideIPv6Addreses) |  |
+| `main.install_updates` | `bool` | `false` | — | not in Delphi (Windows only) |  |
 | `main.language` | `i64` | `1049` | 0..65535 | Main/Language |  |
 | `main.last_place` | `LastPlace` | `"options"` | options, log, status, circuits, routers | Main/LastPlace |  |
 | `main.learn_circuit_build_timeout` | `bool` | `true` | — | Main/LearnCircuitBuildTimeout (cbLearnCircuitBuildTimeout) | LearnCircuitBuildTimeout |

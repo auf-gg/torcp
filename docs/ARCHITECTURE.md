@@ -14,7 +14,7 @@ exit-proxy work) and only help to find the original routine by name.
   Cargo.toml                 workspace, shared dependency versions
   crates/tcp-core            pure logic: model, parsing, validation, torrc, settings, i18n (no GUI, no tokio)
   crates/tcp-tor             runtime: tor process, control port, scanner, exit proxy, network helpers (tokio)
-  crates/tcp-gui             eframe desktop app, binary `tor-control-panel`
+  crates/tcp-gui             eframe desktop app, binary `torcp`
   assets/                    i18n TOML files, icons (embedded with include_str!/include_bytes!)
   docs/                      this file, porting notes
 ```
@@ -49,10 +49,10 @@ Dependency direction: `tcp-gui → tcp-tor → tcp-core`. `tcp-core` never depen
 Mirrors `TorControlPanel.dpr`, adapted per OS:
 
 * Profile name from `--profile=<name>` (default `User`).
-* Portable mode: `<exe_dir>/Data/<profile>/` when `<exe_dir>` is writable and the
-  per-user dir does not exist yet; otherwise the per-user dir
+* Portable mode: `<exe_dir>/Data/<profile>/` when `<exe_dir>` is writable, holds no copy
+  that the Windows installer made and the per-user dir does not exist yet; otherwise the per-user dir
   (`directories::ProjectDirs("", "", "TorControlPanel")` config dir + `/<profile>/`;
-  e.g. `%APPDATA%\TorControlPanel\User\`, `~/.config/torcontrolpanel/User/`).
+  e.g. `%APPDATA%\TorControlPanel\config\User\`, `~/.config/torcontrolpanel/User/`).
 * Single instance per profile: exclusive `fs4` lock on `<user_dir>/lock.tcp`; second
   instance exits.
 * Files in the user dir: `settings.toml` (program settings), `torrc` (tor config, edited
@@ -70,6 +70,7 @@ Mirrors `TorControlPanel.dpr`, adapted per OS:
 | Job object kills tor with the panel | Windows: Job Object `KILL_ON_JOB_CLOSE` (windows-sys). Linux: `prctl(PR_SET_PDEATHSIG)` in `pre_exec`. Both: tor started with `__OwningControllerProcess <pid>`, killed on drop. |
 | Hidden console window, stdout pipe | `std::process`/`tokio::process` with piped stdout; Windows `CREATE_NO_WINDOW`. |
 | Tray icon + balloon hints | Windows: `tray-icon` crate. Linux: `ksni` (StatusNotifierItem on its own thread, no GTK), events forwarded over a channel + repaint. Wayland cannot hide a window, so on Linux it is closed and opened again. Without a working tray the window is never hidden (minimize-to-tray disabled). |
+| Updates (not in Delphi) | Windows only, `tcp-gui/src/update.rs`: the redirect of `releases/latest` names the version, the installer of the release replaces the files of an installed or portable copy. |
 | VCL styles / themes | egui light/dark visuals + accent color presets. |
 | UPnP (COM NATUPnP) | `igd-next`. |
 | ICMP ping (Synapse pingsend) | Windows: `IcmpSendEcho`; Linux: unprivileged ICMP datagram socket. Optional TCP-connect RTT fallback is labelled as such, never stored as ICMP ping. |

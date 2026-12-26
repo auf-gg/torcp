@@ -92,7 +92,7 @@ mod enabled {
 
     impl ksni::Tray for Item {
         fn id(&self) -> String {
-            "tor-control-panel".into()
+            "torcp".into()
         }
 
         fn title(&self) -> String {

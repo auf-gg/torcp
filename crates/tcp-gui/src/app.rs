@@ -24,7 +24,7 @@ use crate::{
     },
     view_model::{
         AppCommand, AppEvent, ClientStatus, CommandSink, ConnectionState, EventSink, GridKind,
-        event_channel,
+        Update, event_channel,
     },
     widgets::helpers::{ellipsis_label, toggle},
 };
@@ -184,6 +184,7 @@ pub struct App {
     tray_ready: bool,
     /// Profile paths (logs folder, caches), for menus that open or check files.
     paths: Option<tcp_core::paths::Paths>,
+    update: Update,
     /// `miAboutClick` dialog is open.
     about: bool,
     /// The icon that the window shows now.
@@ -296,6 +297,7 @@ impl App {
             tray_ready: false,
             paths: None,
             confirm: None,
+            update: Update::Unknown,
             about: false,
             shield: None,
             visible: true,
@@ -475,6 +477,15 @@ impl App {
                         self.views.options.draft = *settings;
                     }
                     self.sync_window_from_settings(Some(ctx));
+                }
+                AppEvent::Update(update) => {
+                    if let Update::Available(version) = &update
+                        && self.update == Update::Unknown
+                    {
+                        let text = tr("gui.update.available", "Version %s is available. To install it, open the menu of the gear button.");
+                        self.notice = Some(tcp_core::i18n::format_placeholders(&text, &[version]));
+                    }
+                    self.update = update;
                 }
                 AppEvent::Error(error) => self.notice = Some(error),
             }
@@ -783,12 +794,33 @@ impl App {
             self.store_window_settings();
         }
         ui.separator();
+        if crate::update::SUPPORTED {
+            self.update_item(ui);
+        }
         if ui.button(tr("355", "About..")).clicked() {
             self.about = true;
             ui.close();
         }
         if ui.button(tr("319", "Exit")).clicked() {
             self.commands.push(AppCommand::Exit);
+        }
+    }
+
+    fn update_item(&mut self, ui: &mut egui::Ui) {
+        let version = |text: String, version: &String| tcp_core::i18n::format_placeholders(&text, &[version]);
+        let (text, command) = match &self.update {
+            Update::Unknown => (tr("gui.update.check", "Check for updates"), Some(AppCommand::CheckUpdate)),
+            Update::Available(new) => (
+                version(tr("gui.update.install", "Install version %s and restart"), new),
+                Some(AppCommand::InstallUpdate(new.clone())),
+            ),
+            Update::Downloading(new, percent) => {
+                (format!("{} – {percent}%", version(tr("gui.update.loading", "Downloading version %s"), new)), None)
+            }
+        };
+        if ui.add_enabled(command.is_some(), egui::Button::new(text)).clicked() {
+            self.commands.extend(command);
+            ui.close();
         }
     }
 

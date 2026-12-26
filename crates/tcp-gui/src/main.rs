@@ -19,17 +19,20 @@ fn main() -> eframe::Result<()> {
         let paths = match Paths::resolve() {
             Ok(p) => p,
             Err(e) => {
-                eprintln!("tor-control-panel: {e}");
+                eprintln!("torcp: {e}");
                 std::process::exit(1);
             }
         };
         let lock = match paths.lock_profile() {
             Ok(lock) => lock,
             Err(e) => {
-                eprintln!("tor-control-panel: profile \"{}\" is already in use ({e})", paths.profile);
+                eprintln!("torcp: profile \"{}\" is already in use ({e})", paths.profile);
                 std::process::exit(1);
             }
         };
+        if tcp_gui::update::install(&paths) {
+            return Ok(());
+        }
         let first_run = !paths.settings_file.exists();
         let (mut settings, warnings) = Settings::load(&paths.settings_file).unwrap_or_else(|e| {
             eprintln!("settings.toml: {e}; using defaults");
@@ -51,7 +54,7 @@ fn main() -> eframe::Result<()> {
 
     let options = || eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_app_id("tor-control-panel")
+            .with_app_id("torcp")
             .with_inner_size(tcp_gui::app::FULL_SIZE)
             // Main.dfm: bsSingle without biMaximize. Tiling compositors float a window only
             // when its least and greatest sizes are equal.
@@ -63,7 +66,8 @@ fn main() -> eframe::Result<()> {
             .with_icon(egui::IconData::default()),
         ..Default::default()
     };
-    tcp_gui::app::run(options, move |cc| {
+    let paths = profile.as_ref().map(|(paths, ..)| paths.clone());
+    let result = tcp_gui::app::run(options, move |cc| {
         let mut app = tcp_gui::App::new(cc, demo);
         if let Some((paths, settings, lock)) = profile {
             app.set_profile(&paths, &settings);
@@ -75,5 +79,9 @@ fn main() -> eframe::Result<()> {
             std::mem::forget(lock);
         }
         app
-    })
+    });
+    if let Some(paths) = paths {
+        tcp_gui::update::install_now(&paths);
+    }
+    result
 }

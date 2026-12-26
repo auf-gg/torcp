@@ -128,7 +128,19 @@ pub enum AppEvent {
     /// Exit proxy check result keyed by `exit_proxy_key` (`host:port:user`).
     ExitProxyCheck { key: String, check: ProxyCheck },
     Command(AppCommand),
+    /// A newer release of the program.
+    Update(Update),
     Error(String),
+}
+
+/// See [`crate::update`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Update {
+    #[default]
+    Unknown,
+    Available(String),
+    /// The version and the percentage.
+    Downloading(String, u8),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -201,6 +213,9 @@ pub enum AppCommand {
     ApplyOptions,
     /// Options panel "Apply": validated settings to persist and write into torrc.
     ApplySettings(Box<tcp_core::settings::Settings>),
+    CheckUpdate,
+    /// Downloads this version, exits and installs it.
+    InstallUpdate(String),
     ToggleVisible,
     ShowPanel(crate::ui::Panel),
     Exit,
