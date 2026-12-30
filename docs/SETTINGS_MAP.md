@@ -116,7 +116,7 @@ The new log retention enum includes one year; Delphi erroneously rejected its ow
 | `main.no_desktop_borders_only_enlarged` | `bool` | `true` | — | Main/NoDesktopBordersOnlyEnlarged (cbNoDesktopBordersOnlyEnlarged) |  |
 | `main.options_page` | `i64` | `0` | 0..6 | Main/OptionsPage |  |
 | `main.remember_enlarged_position` | `bool` | `false` | — | Main/RememberEnlargedPosition (cbRememberEnlargedPosition) |  |
-| `main.restart_on_control_fail` | `bool` | `true` | — | Main/RestartOnControlFail (cbRestartOnControlFail) |  |
+| `main.restart_on_control_fail` | `bool` | `true` | — | Main/RestartOnControlFail (cbRestartOnControlFail) | at most 5 restarts in a row, with growing pauses |
 | `main.show_balloon_hint` | `bool` | `true` | — | Main/ShowBalloonHint (cbShowBalloonHint) |  |
 | `main.show_balloon_only_when_hide` | `bool` | `true` | — | Main/ShowBalloonOnlyWhenHide (cbShowBalloonOnlyWhenHide) |  |
 | `main.socks_timeout` | `i64` | `120` | 10..2592000 | Main/SocksTimeout (udSocksTimeout) | SocksTimeout |

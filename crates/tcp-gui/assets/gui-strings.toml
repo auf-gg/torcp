@@ -179,6 +179,13 @@ de = "Starten Sie zuerst Tor"
 es = "Inicie Tor primero"
 zh = "请先启动 Tor"
 
+["restarting"]
+en = "Restarting, attempt %s of %s"
+ru = "Перезапуск, попытка %s из %s"
+de = "Neustart, Versuch %s von %s"
+es = "Reiniciando, intento %s de %s"
+zh = "正在重启，第 %s 次，共 %s 次"
+
 ["err.start"]
 en = "Cannot start tor"
 ru = "Не удалось запустить tor"

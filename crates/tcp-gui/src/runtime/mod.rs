@@ -34,7 +34,7 @@ use tcp_tor::exit_proxy::{
     ExitProxyCheckState, ExitProxyEvent, ExitProxyHandle, ExitProxyInfo, check_result_text, exit_proxy_key,
 };
 use tcp_tor::net::{CheckProxy, NetEvent, NetHandle};
-use tcp_tor::process::{LogSeverity, ProcessEvent, TorHandle, TorLaunch, TorProcess};
+use tcp_tor::process::{ExitReason, LogSeverity, ProcessEvent, TorHandle, TorLaunch, TorProcess};
 
 use crate::i18n_shim::tr;
 use crate::ui::proxies::proxy_info;
@@ -78,6 +78,11 @@ pub fn start(handle: &tokio::runtime::Handle, sink: EventSink, paths: Paths, set
 }
 
 type Connect = Result<(ControlHandle, mpsc::Receiver<ControlEvent>), ControlError>;
+/// Restarts in a row before tor is given up; the pauses are 2, 4, 8, 16 and 32 seconds.
+const MAX_RESTARTS: u32 = 5;
+/// A tor that worked this long is healthy: its next failure starts a new row of restarts.
+const STABLE_UPTIME: Duration = Duration::from_secs(300);
+
 type CacheLoad = Result<tcp_core::consensus::TorCache, String>;
 
 struct Controller {
@@ -105,6 +110,10 @@ struct Controller {
     relay_filter: tcp_core::routers::RelayFilter,
     log_file: Option<File>,
     stopping: bool,
+    /// Automatic restarts since tor last worked for [`STABLE_UPTIME`] or the user started it.
+    restarts: u32,
+    /// tor failed and is started again at this time.
+    restart_at: Option<std::time::Instant>,
     tor_version: Option<String>,
     last_bandwidth: Option<(u64, u64)>,
     /// Session counters already added to the all-time totals.
@@ -170,6 +179,8 @@ impl Controller {
             relay_filter: tcp_core::routers::RelayFilter::default(),
             log_file: None,
             stopping: false,
+            restarts: 0,
+            restart_at: None,
             tor_version: None,
             last_bandwidth: None,
             totals_seen: (0, 0),
@@ -629,6 +640,7 @@ impl Controller {
                 if self.tor.is_some() {
                     self.stop_tor().await;
                 } else {
+                    self.restarts = 0;
                     self.start_tor().await;
                 }
             }
@@ -836,7 +848,10 @@ impl Controller {
             return;
         }
         // Every early return below is a failed start.
-        self.set_failed(true);
+        self.restart_at = None;
+        self.status.state = ConnectionState::Stopped;
+        self.status.failed = true;
+        self.publish_status();
         let Some(exe) = self.paths.find_tor() else {
             self.notice(tr("gui.err.no_tor", "tor executable not found (Tor folder next to the program or tor in PATH)"));
             return;
@@ -928,7 +943,13 @@ impl Controller {
     }
 
     async fn stop_tor(&mut self) {
-        let Some(tor) = self.tor.take() else { return };
+        let restarting = self.restart_at.take().is_some();
+        let Some(tor) = self.tor.take() else {
+            if restarting {
+                self.after_stop();
+            }
+            return;
+        };
         self.stopping = true;
         let control = self.control.take();
         let result = tor
@@ -976,6 +997,27 @@ impl Controller {
         }
     }
 
+    /// `RestartTor`: tor stopped by itself after `uptime`. Unlike Delphi, gives up in the end.
+    fn restart_later(&mut self, error: String, uptime: Duration) {
+        if uptime >= STABLE_UPTIME {
+            self.restarts = 0;
+        }
+        self.status.failed = true;
+        let mut text = error;
+        if self.settings.main.restart_on_control_fail && self.restarts < MAX_RESTARTS {
+            self.restarts += 1;
+            self.restart_at = Some(std::time::Instant::now() + Duration::from_secs(1 << self.restarts));
+            // Not `Stopped`: the button has to offer to cancel the restart.
+            self.status.state = ConnectionState::Connecting(0);
+            let attempt = tr("gui.restarting", "Restarting, attempt %s of %s");
+            let attempt = tcp_core::i18n::format_placeholders(&attempt, &[&self.restarts, &MAX_RESTARTS]);
+            text = format!("{text}. {attempt}");
+        }
+        self.publish_status();
+        self.log(LogSeverity::Warn, text.clone(), SystemTime::now());
+        self.notice(text);
+    }
+
     async fn shutdown(&mut self) {
         self.stop_tor().await;
         self.save_settings();
@@ -992,14 +1034,22 @@ impl Controller {
                 self.notice(tr("236", "Error parsing torrc configuration file, see log for details"));
             }
             ProcessEvent::Exited(info) => {
+                let mut uptime = Duration::ZERO;
                 if let Some(tor) = self.tor.take() {
                     self.drain_process_logs(&tor);
-                }
-                if !self.stopping {
-                    self.notice(format!("{} ({:?})", tr("gui.err.exited", "tor exited"), info.reason));
+                    uptime = tor.started_at().elapsed().unwrap_or_default();
                 }
                 self.after_stop();
-                self.set_failed(!self.stopping);
+                if self.stopping {
+                    return;
+                }
+                let error = format!("{} ({:?})", tr("gui.err.exited", "tor exited"), info.reason);
+                if info.reason == ExitReason::ConfigError {
+                    self.notice(error);
+                    self.set_failed(true);
+                } else {
+                    self.restart_later(error, uptime);
+                }
             }
             ProcessEvent::Started { .. } => {}
         }
@@ -1024,7 +1074,8 @@ impl Controller {
             self.log_file = None;
             tcp_core::paths::delete_old_files(&self.paths.logs_dir, "log", Duration::from_secs(hours * 3600));
         }
-        if self.settings.log.auto_clear {
+        // After a failure the log shows its reason.
+        if self.settings.log.auto_clear && self.restarts == 0 {
             self.emit(AppEvent::ClearLog);
         }
     }
@@ -1118,8 +1169,12 @@ impl Controller {
                 self.control = None;
                 self.control_rx = None;
                 self.updates = None;
-                if !self.stopping && self.tor.is_some() {
-                    self.notice(format!("{}: {reason}", tr("gui.err.control_lost", "Control connection lost")));
+                // A crash of tor closes the connection first, its exit is noticed later.
+                if !self.stopping && let Some(tor) = &self.tor {
+                    let uptime = tor.started_at().elapsed().unwrap_or_default();
+                    self.stop_tor().await;
+                    let error = format!("{}: {reason}", tr("gui.err.control_lost", "Control connection lost"));
+                    self.restart_later(error, uptime);
                 }
             }
             ControlEvent::Connected => {}
@@ -1766,6 +1821,9 @@ impl Controller {
 
     async fn tick(&mut self) {
         self.check_update(false);
+        if self.restart_at.is_some_and(|at| at <= std::time::Instant::now()) {
+            self.start_tor().await;
+        }
         // miCircuitsUpdateSpeed: 500/1000/4000 ms, 0 = only "Refresh".
         let interval = self.settings.circuits.update_interval;
         if self.circuits_dirty
@@ -1953,6 +2011,61 @@ mod tests {
         assert_eq!(bridge_cert(&dir).as_deref(), Some("cert=AbC+/x iat-mode=0"));
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(bridge_cert(&dir), None);
+    }
+
+    /// A tor that always crashes is started a few times and then given up.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn crashing_tor_is_restarted_a_few_times() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("tcp-restart-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tor = dir.join("tor");
+        std::fs::write(&tor, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&tor, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let paths = Paths::from_dirs(&dir.join("torcp"), &dir.join("Data"), "User").unwrap();
+        paths.create_directories().unwrap();
+        let (sink, _events) = crate::view_model::event_channel(Arc::new(|| {}));
+        let mut c = Controller::new(sink, paths, Settings::default());
+        async fn crash(c: &mut Controller) {
+            while c.tor.is_some() {
+                let event = recv_opt(&mut c.process_rx).await.unwrap();
+                c.process_event(event).await;
+            }
+        }
+
+        c.command(AppCommand::Start).await;
+        for attempt in 1..=MAX_RESTARTS {
+            crash(&mut c).await;
+            assert_eq!(c.restarts, attempt);
+            assert_eq!(c.status.state, ConnectionState::Connecting(0));
+            c.tick().await;
+            assert!(c.tor.is_none(), "waits before the restart");
+            c.restart_at = Some(std::time::Instant::now());
+            c.tick().await;
+            assert!(c.tor.is_some());
+        }
+        crash(&mut c).await;
+        assert!(c.restart_at.is_none() && c.status.failed);
+        assert_eq!(c.status.state, ConnectionState::Stopped);
+
+        // The user starts it again and cancels the restart.
+        c.command(AppCommand::Start).await;
+        crash(&mut c).await;
+        assert_eq!(c.restarts, 1);
+        c.command(AppCommand::Stop).await;
+        assert!(c.restart_at.is_none() && !c.status.failed);
+        assert_eq!(c.status.state, ConnectionState::Stopped);
+
+        // A tor that worked for long gets all attempts again.
+        c.restarts = MAX_RESTARTS;
+        c.restart_later("tor exited".into(), STABLE_UPTIME);
+        assert_eq!(c.restarts, 1);
+        c.settings.main.restart_on_control_fail = false;
+        c.command(AppCommand::Stop).await;
+        c.restart_later("tor exited".into(), STABLE_UPTIME);
+        assert!(c.restart_at.is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
